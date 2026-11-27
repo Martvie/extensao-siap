@@ -1,5 +1,5 @@
 // ============================================================================
-// 1. LEITURA PARA A EXTENSÃO DO CHROME (GET)
+// 1. LEITURA PÚBLICA PARA A EXTENSÃO DO CHROME (GET - SOMENTE LEITURA)
 // ============================================================================
 function doGet(e) {
     try {
@@ -135,11 +135,30 @@ function doGet(e) {
 }
 
 // ============================================================================
-// 2. GRAVAÇÃO VIA SCRIPT LOCAL DE PDFs (POST)
+// 2. GRAVAÇÃO PROTEGIDA VIA SCRIPT LOCAL DE PDFs (POST + SYNC_TOKEN)
 // ============================================================================
 function doPost(e) {
     try {
-        const payload = JSON.parse(e.postData.contents);
+        const payload = JSON.parse(e.postData.contents || "{}");
+
+        // Validação de segurança: exige SYNC_TOKEN configurado nas Propriedades do Script
+        const tokenConfigurado = String(PropertiesService.getScriptProperties().getProperty("SYNC_TOKEN") || "").trim();
+        const tokenRecebido = String(payload.token || (e.parameter && e.parameter.token) || "").trim();
+
+        if (!tokenConfigurado) {
+            return respostaJSON({
+                ok: false,
+                erro: "SYNC_TOKEN não configurado nas Propriedades do Script no Apps Script.",
+            });
+        }
+
+        if (!tokenRecebido || tokenRecebido !== tokenConfigurado) {
+            return respostaJSON({
+                ok: false,
+                erro: "Acesso negado: SYNC_TOKEN inválido ou ausente.",
+            });
+        }
+
         const turmaIdentificada = String(payload.turmaIdentificada || "").trim();
         const datas = payload.datas || []; // Array de strings "DD/MM/AAAA"
         const alunos = payload.alunos || []; // Array de { ordem, nome, presencasPorData }
@@ -282,7 +301,6 @@ function garantirAbaTurma_(ss, turmaAlvo) {
     const existente = encontrarAbaTurmaExistente_(ss, turmaAlvo);
     if (existente) return existente;
 
-    // Cria nova aba formatada se não existir
     const nomeNovaAba = turmaAlvo.toUpperCase().trim();
     const novaSheet = ss.insertSheet(nomeNovaAba);
     novaSheet.getRange(1, 1, 1, 2).setValues([["Ord. Ch.", "Estudante"]]);
@@ -308,7 +326,6 @@ function garantirColunaDataOrdenada_(sheet, dataAlvo) {
     if (!cabecalho[0]) sheet.getRange(1, 1).setValue("Ord. Ch.");
     if (!cabecalho[1]) sheet.getRange(1, 2).setValue("Estudante");
 
-    // Verifica se a data já existe (a partir da coluna 3 = Coluna C)
     for (let c = 2; c < cabecalho.length; c++) {
         const valorCelula = formatarDataCabecalho_(cabecalho[c]);
         if (valorCelula === dataAlvo) {
@@ -316,7 +333,6 @@ function garantirColunaDataOrdenada_(sheet, dataAlvo) {
         }
     }
 
-    // Procura posição cronológica crescente
     const numAlvo = dataParaNumeroComparavel_(dataAlvo);
     let colInsercao1Based = cabecalho.length + 1;
 
@@ -335,13 +351,12 @@ function garantirColunaDataOrdenada_(sheet, dataAlvo) {
         }
     }
 
-    // Insere coluna antes de uma data posterior existente (deslocando colunas à direita)
     if (colInsercao1Based <= cabecalho.length) {
         sheet.insertColumnBefore(colInsercao1Based);
     }
 
     const celulaHeader = sheet.getRange(1, colInsercao1Based);
-    celulaHeader.setNumberFormat("@"); // Garante formato texto DD/MM/AAAA
+    celulaHeader.setNumberFormat("@");
     celulaHeader.setValue(dataAlvo);
     celulaHeader.setFontWeight("bold");
 
@@ -358,7 +373,7 @@ function sincronizarDiaNaAba_(sheet, nomeAba, dataAlvo, alunosPDF) {
     for (let i = 0; i < linhasAlunos.length; i++) {
         const nomePlanilha = String(linhasAlunos[i][1] || "").trim();
         if (nomePlanilha) {
-            mapaLinhaPorNome[normalizarBasico_(nomePlanilha)] = i; // 0-based relativo à linha 2
+            mapaLinhaPorNome[normalizarBasico_(nomePlanilha)] = i;
         }
     }
 

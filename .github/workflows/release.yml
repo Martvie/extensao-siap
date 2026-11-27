@@ -1,0 +1,115 @@
+name: Gerar Release (Windows e Linux)
+
+on:
+    workflow_dispatch:
+        inputs:
+            sufixo_dia:
+                description: "Sufixo opcional caso lance mais de uma versão no mesmo dia (ex: 1 -> 2026.11.27.1)"
+                required: false
+                default: ""
+
+permissions:
+    contents: write
+
+jobs:
+    build-and-release:
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Baixar código do repositório
+              uses: actions/checkout@v4
+
+            - name: Configurar Node.js 20
+              uses: actions/setup-node@v4
+              with:
+                  node-version: "20"
+                  cache: "npm"
+
+            - name: Definir versão por data (CalVer - Horário de Brasília)
+              id: versao
+              run: |
+                  DATA_HOJE=$(TZ="America/Sao_Paulo" date +"%Y.%m.%d")
+                  SUFIXO="${{ github.event.inputs.sufixo_dia }}"
+                  if [ -n "$SUFIXO" ]; then
+                    VERSAO_FINAL="${DATA_HOJE}.${SUFIXO}"
+                  else
+                    VERSAO_FINAL="${DATA_HOJE}"
+                  fi
+                  echo "version=$VERSAO_FINAL" >> $GITHUB_OUTPUT
+                  echo "Versão gerada: $VERSAO_FINAL"
+
+            - name: Atualizar versão no manifest.json e package.json
+              run: |
+                  node -e '
+                    const fs = require("fs");
+                    const v = "${{ steps.versao.outputs.version }}";
+                    const manifest = JSON.parse(fs.readFileSync("src/manifest.json", "utf8"));
+                    manifest.version = v;
+                    fs.writeFileSync("src/manifest.json", JSON.stringify(manifest, null, 2) + "\n");
+                    const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+                    pkg.version = v;
+                    fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+                  '
+
+            - name: Instalar dependências
+              run: npm ci
+
+            - name: Compilar extensão (somente dist/, sem scripts locais)
+              env:
+                  VITE_APPS_SCRIPT_WEBAPP_URL: ${{ secrets.VITE_APPS_SCRIPT_WEBAPP_URL }}
+              run: npm run build
+
+            - name: Empacotar CRX3 assinado e calcular ID fixo da extensão
+              id: crx
+              run: |
+                  echo "${{ secrets.EXT_PRIVATE_KEY }}" > private.pem
+                  npx --yes crx3 dist -p private.pem -o siap-frequencia.crx
+                  EXT_ID=$(node -e '
+                    const crypto = require("crypto");
+                    const fs = require("fs");
+                    const pem = fs.readFileSync("private.pem", "utf8");
+                    const pubDer = crypto.createPublicKey(pem).export({ type: "spki", format: "der" });
+                    const hash = crypto.createHash("sha256").update(pubDer).digest("hex").slice(0, 32);
+                    const id = hash.split("").map(c => String.fromCharCode(97 + parseInt(c, 16))).join("");
+                    console.log(id);
+                  ')
+                  rm -f private.pem
+                  echo "ext_id=$EXT_ID" >> $GITHUB_OUTPUT
+                  echo "ID fixo da extensão: $EXT_ID"
+
+            - name: Gerar Instalador Linux (.run portátil sem root)
+              run: |
+                  mkdir -p build-linux
+                  cp siap-frequencia.crx build-linux/
+                  sed -e "s/__EXT_ID__/${{ steps.crx.outputs.ext_id }}/g" \
+                      -e "s/__VERSION__/${{ steps.versao.outputs.version }}/g" \
+                      scripts/installer-linux-template.sh > build-linux/install.sh
+                  chmod +x build-linux/install.sh
+                  npx --yes makeself build-linux "siap-frequencia-linux-${{ steps.versao.outputs.version }}.run" \
+                    "Instalador SIAP Frequencia (${{ steps.versao.outputs.version }})" ./install.sh
+                  chmod +x "siap-frequencia-linux-${{ steps.versao.outputs.version }}.run"
+
+            - name: Gerar Instalador Windows (.exe portátil sem admin via NSIS)
+              run: |
+                  sudo apt-get update && sudo apt-get install -y nsis
+                  mkdir -p build-win
+                  cp siap-frequencia.crx build-win/
+                  sed -e "s/__EXT_ID__/${{ steps.crx.outputs.ext_id }}/g" \
+                      -e "s/__VERSION__/${{ steps.versao.outputs.version }}/g" \
+                      scripts/installer-win.nsi > build-win/installer.nsi
+                  makensis build-win/installer.nsi
+                  mv build-win/siap-frequencia-win.exe "siap-frequencia-windows-${{ steps.versao.outputs.version }}.exe"
+
+            - name: Publicar Release Oficial no GitHub
+              uses: softprops/action-gh-release@v2
+              with:
+                  tag_name: ${{ steps.versao.outputs.version }}
+                  name: "Versão ${{ steps.versao.outputs.version }}"
+                  body: |
+                      ### SIAP - Sincronizador de Frequência (${{ steps.versao.outputs.version }})
+                      - **Windows:** Baixe `siap-frequencia-windows-${{ steps.versao.outputs.version }}.exe` e dê duplo clique para instalar ou atualizar.
+                      - **Linux:** Baixe `siap-frequencia-linux-${{ steps.versao.outputs.version }}.run`, dê permissão de execução e execute (`./siap-frequencia-linux-${{ steps.versao.outputs.version }}.run`).
+                      - Para remover, basta clicar em **Remover** dentro de `chrome://extensions/` (ou rodar o instalador com `--desinstalar`).
+                  files: |
+                      siap-frequencia-windows-${{ steps.versao.outputs.version }}.exe
+                      siap-frequencia-linux-${{ steps.versao.outputs.version }}.run

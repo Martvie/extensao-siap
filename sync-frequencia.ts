@@ -11,6 +11,7 @@ dotenv.config();
 // ============================================================================
 const PASTA_PDF = path.resolve(process.cwd(), "pdf");
 const WEBAPP_URL = (process.env.APPS_SCRIPT_WEBAPP_URL || "").trim();
+const SYNC_TOKEN = (process.env.APPS_SCRIPT_SYNC_TOKEN || "").trim();
 
 interface RegistroAlunoPDF {
     ordem: number;
@@ -94,21 +95,17 @@ async function extrairDadosPDF(caminhoArquivo: string): Promise<RelatorioPDFExtr
         .map((i) => i.str)
         .join(" ");
 
-    // Extrai Turma (ex: 1A, 2C)
     const matchTurma = textoPag1.match(/Turma:\s*([A-Za-z0-9ªº\-]+)/i);
     const turmaBase = matchTurma ? matchTurma[1].toUpperCase() : "TURMA_DESCONHECIDA";
 
-    // Extrai Curso Técnico se houver (ex: Técnico em Agronegócio, Técnico em Marketing)
     const matchCurso = textoPag1.match(/Técnico em\s+([A-Za-zÀ-ÿ\s]+?)(?=\s+Composição:|\s+Série:|$)/i);
     const cursoNome = matchCurso ? matchCurso[1].trim().toUpperCase() : "";
 
     const turmaIdentificada = cursoNome ? `${turmaBase} ${cursoNome}` : turmaBase;
 
-    // Extrai Ano do Período de Análise (ex: 17/11/2026 a 17/11/2026 -> 2026)
     const matchPeriodo = textoPag1.match(/Período de Análise:\s*(\d{2}\/\d{2}\/(\d{4}))/i);
     const anoReferencia = matchPeriodo ? matchPeriodo[2] : String(new Date().getFullYear());
 
-    // Mapeia coordenadas X das colunas de data no cabeçalho da tabela (página 1)
     const itensPag1 = itens.filter((i) => i.page === 1);
     const colunasDatas: { data: string; x: number }[] = [];
 
@@ -131,29 +128,23 @@ async function extrairDadosPDF(caminhoArquivo: string): Promise<RelatorioPDFExtr
         colunasDatas.push({ data: matchPeriodo[1], x: 344 });
     }
 
-    // Limites horizontais reais da coluna de Ordem (x ~ 50..68) e Nome (x ~ 70..315)
     const xMaxOrdem = 68;
     const xMinNome = 70;
     const xMaxNome = colunasDatas.length > 0 ? colunasDatas[0].x - 15 : 315;
 
-    // Extrai linhas de estudantes página a página usando ancoragem por Ordem de Chamada
     const alunosMap = new Map<number, RegistroAlunoPDF>();
     const maxPaginas = itens.length > 0 ? Math.max(...itens.map((i) => i.page)) : 1;
 
     for (let p = 1; p <= maxPaginas; p++) {
         const itensPag = itens.filter((i) => i.page === p);
 
-        // Encontra a base do cabeçalho da tabela ("Ch." ou "Estudante") para começar abaixo dele
         const headerCh = itensPag.find((i) => i.str === "Ch." && i.x < 80);
         const headerEst = itensPag.find((i) => i.str.includes("Estudante"));
         const yLimiteSuperior = headerCh ? headerCh.y - 8 : headerEst ? headerEst.y - 14 : 800;
 
-        // Encontra a posição da "Legenda:" para nunca invadir o rodapé da página
         const legendaItem = itensPag.find((i) => i.str.startsWith("Legenda"));
         const yLimiteRodape = legendaItem ? legendaItem.y + 4 : 20;
 
-        // Ancoras: números de chamada na coluna esquerda (x entre 50 e 68)
-        // Aceita tanto "17" isolado quanto "3 ANA LUÍZA..." caso o PDF junte ordem + nome
         interface AncoraLinha {
             item: TextItemPos;
             ordem: number;
@@ -178,7 +169,6 @@ async function extrairDadosPDF(caminhoArquivo: string): Promise<RelatorioPDFExtr
 
         for (let idx = 0; idx < ancorasOrdem.length; idx++) {
             const ancoraAtual = ancorasOrdem[idx];
-            // +12px acima da âncora captura a 1ª linha de nomes quebrados em 2 linhas (ex: GUILHERME AUGUSTO...)
             const yTopo = ancoraAtual.item.y + 12;
             const yBase = idx + 1 < ancorasOrdem.length ? Math.max(ancorasOrdem[idx + 1].item.y + 12, yLimiteRodape) : yLimiteRodape;
 
@@ -217,19 +207,27 @@ async function extrairDadosPDF(caminhoArquivo: string): Promise<RelatorioPDFExtr
 }
 
 // ============================================================================
-// 2. ENVIO PARA O GOOGLE APPS SCRIPT (WEB APP)
+// 2. ENVIO PARA O GOOGLE APPS SCRIPT (WEB APP PROTEGIDO POR SYNC_TOKEN)
 // ============================================================================
 async function enviarParaWebApp(dados: RelatorioPDFExtraido): Promise<RespostaWebApp> {
     if (!WEBAPP_URL) {
         throw new Error("A variável APPS_SCRIPT_WEBAPP_URL não está definida no arquivo .env");
     }
+    if (!SYNC_TOKEN) {
+        throw new Error("A variável APPS_SCRIPT_SYNC_TOKEN não está definida no arquivo .env");
+    }
+
+    const payloadComToken = {
+        ...dados,
+        token: SYNC_TOKEN,
+    };
 
     const response = await fetch(WEBAPP_URL, {
         method: "POST",
         headers: {
             "Content-Type": "application/json",
         },
-        body: JSON.stringify(dados),
+        body: JSON.stringify(payloadComToken),
         redirect: "follow",
     });
 
