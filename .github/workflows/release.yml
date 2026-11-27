@@ -38,7 +38,7 @@ jobs:
                   echo "version=$VERSAO_FINAL" >> $GITHUB_OUTPUT
                   echo "Versão gerada: $VERSAO_FINAL"
 
-            - name: Atualizar versão no manifest.json e package.json
+            - name: Atualizar versão no src/manifest.json e package.json
               run: |
                   node -e '
                     const fs = require("fs");
@@ -51,8 +51,10 @@ jobs:
                     fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
                   '
 
-            - name: Instalar dependências
-              run: npm ci
+            - name: Instalar dependências do projeto e ferramentas de empacotamento
+              run: |
+                  npm ci
+                  sudo apt-get update && sudo apt-get install -y makeself nsis
 
             - name: Compilar extensão (somente dist/, sem scripts locais)
               env:
@@ -85,13 +87,12 @@ jobs:
                       -e "s/__VERSION__/${{ steps.versao.outputs.version }}/g" \
                       scripts/installer-linux-template.sh > build-linux/install.sh
                   chmod +x build-linux/install.sh
-                  npx --yes makeself build-linux "siap-frequencia-linux-${{ steps.versao.outputs.version }}.run" \
+                  makeself build-linux "siap-frequencia-linux-${{ steps.versao.outputs.version }}.run" \
                     "Instalador SIAP Frequencia (${{ steps.versao.outputs.version }})" ./install.sh
                   chmod +x "siap-frequencia-linux-${{ steps.versao.outputs.version }}.run"
 
             - name: Gerar Instalador Windows (.exe portátil sem admin via NSIS)
               run: |
-                  sudo apt-get update && sudo apt-get install -y nsis
                   mkdir -p build-win
                   cp siap-frequencia.crx build-win/
                   sed -e "s/__EXT_ID__/${{ steps.crx.outputs.ext_id }}/g" \
