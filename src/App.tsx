@@ -2,7 +2,7 @@ import { Calendar, CheckCircle2, ClipboardList, Database, FlaskConical, Graduati
 import React, { useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { SheetsService } from "./sheets-service";
-import { ContextoPaginaSIAP, LoteFrequenciaDia, MensagemExtensao, normalizarTurma, TurmaPlanilhaResumo, validarDataNaoFutura } from "./types";
+import { ContextoPaginaSIAP, LoteFrequenciaDia, normalizarTurma, TurmaPlanilhaResumo, validarDataNaoFutura } from "./types";
 
 const estilos = `
   :root { font-family: Inter, system-ui, sans-serif; font-size: 14px; color: #1e293b; background: #f8fafc; }
@@ -29,6 +29,7 @@ const estilos = `
   .label { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12px; }
   select, input[type="url"], input[type="number"] { padding: 7px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; width: 100%; box-sizing: border-box; }
   .switch { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+  .hint-auto { font-size: 11px; color: #0369a1; background: #e0f2fe; padding: 6px 8px; border-radius: 6px; }
   .btn-primary { margin-top: 4px; background: #2563eb; color: #fff; border: none; padding: 10px; border-radius: 6px; font-weight: 600; cursor: pointer; display: flex; justify-content: center; align-items: center; gap: 8px; }
   .btn-primary:hover:not(:disabled) { background: #1d4ed8; }
   .btn-primary:disabled { background: #94a3b8; cursor: not-allowed; }
@@ -79,7 +80,6 @@ function App() {
     const [mostrarConfig, setMostrarConfig] = useState(false);
     const [modoSimulado, setModoSimulado] = useState(false);
 
-    // Estados da 4ª aba: Turmas & Presenças
     const [turmaPresencaSel, setTurmaPresencaSel] = useState("");
     const [diaPresencaSel, setDiaPresencaSel] = useState("");
     const [loteVisualizado, setLoteVisualizado] = useState<LoteFrequenciaDia | null>(null);
@@ -98,6 +98,41 @@ function App() {
         const res = await chrome.tabs.sendMessage(tab.id, { acao, payload });
         if (!res?.ok) throw new Error(res?.erro || "Erro ao comunicar com o SIAP.");
         return res.dados;
+    }
+
+    // Aguarda a página do SIAP estabilizar após um postback (troca de data ou salvamento)
+    async function aguardarSIAPEstabilizar(diaEsperado?: string): Promise<void> {
+        await new Promise((r) => setTimeout(r, 700));
+        for (let tentativa = 0; tentativa < 50; tentativa++) {
+            try {
+                const ctxAtual = await enviarAbaAtiva<ContextoPaginaSIAP>("LER_CONTEXTO_SIAP");
+                const dataOk = !diaEsperado || ctxAtual.dataSelecionada === diaEsperado;
+                if (dataOk && ctxAtual.colunaFrequenciaPronta && ctxAtual.alunosNaTela.length > 0) {
+                    setContexto(ctxAtual);
+                    await new Promise((r) => setTimeout(r, 250));
+                    return;
+                }
+            } catch {
+                // Durante postback/reload do ASP.NET, o script está recarregando — aguarda
+            }
+            await new Promise((r) => setTimeout(r, 500));
+        }
+        throw new Error(diaEsperado ? `Tempo esgotado aguardando SIAP carregar ${diaEsperado}.` : "Tempo esgotado aguardando SIAP concluir o salvamento.");
+    }
+
+    async function selecionarEAguardarDataNoSIAP(dia: string): Promise<void> {
+        const resp = await enviarAbaAtiva<{ jaEstavaNaData: boolean; clicou: boolean }>("SELECIONAR_DATA_SIAP", { data: dia });
+        if (resp.jaEstavaNaData) return;
+
+        addLog(`Aguardando SIAP carregar a data ${dia}...`);
+        await aguardarSIAPEstabilizar(dia);
+    }
+
+    async function salvarEAguardarNoSIAP(dia: string): Promise<void> {
+        addLog(`Salvando ${dia} no SIAP...`);
+        await enviarAbaAtiva("SALVAR_DIA_SIAP");
+        await aguardarSIAPEstabilizar();
+        addLog(`${dia} salvo no SIAP!`);
     }
 
     const carregarChamada = async (turma: string, dia: string, forcarRefresh = false) => {
@@ -197,26 +232,15 @@ function App() {
     useEffect(() => {
         SheetsService.getApiUrl().then((url) => setApiUrl(url));
         sincronizarTudo(false);
-
-        const listener = (msg: MensagemExtensao) => {
-            if (msg.acao === "CONTEXTO_SIAP_ATUALIZADO" && msg.payload) {
-                const novoCtx = msg.payload as ContextoPaginaSIAP;
-                setContexto((anterior) => {
-                    if (anterior?.turma !== novoCtx.turma) {
-                        addLog(`🔄 Turma alterada no SIAP para "${novoCtx.turma}". Buscando...`);
-                        buscarDiasDaTurma(novoCtx.turma, false);
-                    }
-                    return novoCtx;
-                });
-                if (novoCtx.dataSelecionada) {
-                    setDataAlvo(novoCtx.dataSelecionada);
-                }
-            }
-        };
-
-        chrome.runtime.onMessage.addListener(listener);
-        return () => chrome.runtime.onMessage.removeListener(listener);
     }, []);
+
+    const alternarModoSequencial = (marcado: boolean) => {
+        setModoSequencial(marcado);
+        if (marcado) {
+            // No modo sequencial, salvar cada dia é obrigatório para não perder ao trocar de data
+            setAutoSave(true);
+        }
+    };
 
     const alternarModoSimulado = async () => {
         const novoEstado = !modoSimulado;
@@ -283,6 +307,7 @@ function App() {
 
         setExecutando(true);
         const fila = modoSequencial ? diasDisponiveis : [dataAlvo];
+        const deveSalvarCadaDia = modoSequencial || autoSave;
         const turmaAlvo = contexto?.turma || turmaPresencaSel || "1A AGRO (Simulado)";
 
         try {
@@ -290,6 +315,7 @@ function App() {
                 const dia = fila[i];
                 addLog(`Processando ${dia} (${i + 1}/${fila.length})...`);
 
+                // 1. Busca o lote da planilha/cache
                 const resLote = await chrome.runtime.sendMessage({
                     acao: "BUSCAR_LOTE_DIA",
                     payload: {
@@ -300,10 +326,13 @@ function App() {
                 });
                 if (!resLote?.ok) throw new Error(resLote?.erro || `Erro no lote de ${dia}`);
 
+                // 2. Seleciona a data no calendário do SIAP e aguarda carregar
+                await selecionarEAguardarDataNoSIAP(dia);
+
+                // 3. Marca presenças e faltas na tela
                 const lote: LoteFrequenciaDia = resLote.dados;
                 const res = await enviarAbaAtiva<{ preenchidos: number; naoEncontrados: string[] }>("PREENCHER_DIA_SIAP", {
                     alunos: lote.alunos,
-                    autoSave,
                     data: dia,
                 });
 
@@ -312,12 +341,17 @@ function App() {
                     addLog(`Ignorados/Não ativos no SIAP: ${res.naoEncontrados.join(", ")}`);
                 }
 
+                // 4. Salva antes de ir para o próximo dia (obrigatório no modo sequencial)
+                if (deveSalvarCadaDia) {
+                    await salvarEAguardarNoSIAP(dia);
+                }
+
                 if (i < fila.length - 1) {
                     addLog(`Aguardando ${delaySegundos}s...`);
                     await new Promise((r) => setTimeout(r, delaySegundos * 1000));
                 }
             }
-            addLog(autoSave ? "Concluído e salvo!" : "Preenchido! Confira e clique em Salvar.");
+            addLog(deveSalvarCadaDia ? "Concluído e todos os dias salvos!" : "Preenchido! Confira e clique em Salvar.");
         } catch (err: any) {
             addLog(`ERRO: ${err.message}`);
         } finally {
@@ -380,7 +414,6 @@ function App() {
                 </div>
             )}
 
-            {/* ==================== 4 ABAS DA EXTENSÃO ==================== */}
             <nav className="tabs">
                 <button className={`tab ${aba === "LANCAR" ? "active" : ""}`} onClick={() => setAba("LANCAR")}>
                     <Sparkles size={12} /> Lançar
@@ -396,7 +429,6 @@ function App() {
                 </button>
             </nav>
 
-            {/* ==================== ABA 1: LANÇAR ==================== */}
             {aba === "LANCAR" && (
                 <>
                     <div className="card">
@@ -438,20 +470,23 @@ function App() {
                         </select>
 
                         <label className="switch">
-                            <input type="checkbox" checked={autoSave} onChange={(e) => setAutoSave(e.target.checked)} disabled={executando} />
+                            <input type="checkbox" checked={modoSequencial ? true : autoSave} onChange={(e) => setAutoSave(e.target.checked)} disabled={executando || modoSequencial} />
                             <span>Salvar automaticamente no SIAP</span>
                         </label>
 
                         <label className="switch">
-                            <input type="checkbox" checked={modoSequencial} onChange={(e) => setModoSequencial(e.target.checked)} disabled={executando || diasDisponiveis.length === 0} />
+                            <input type="checkbox" checked={modoSequencial} onChange={(e) => alternarModoSequencial(e.target.checked)} disabled={executando || diasDisponiveis.length === 0} />
                             <span>Modo Sequencial ({diasDisponiveis.length} dia(s) na lista)</span>
                         </label>
 
                         {modoSequencial && (
-                            <div className="row">
-                                <span>Intervalo (seg):</span>
-                                <input type="number" min={1} max={30} value={delaySegundos} onChange={(e) => setDelaySegundos(Number(e.target.value))} style={{ width: 65 }} />
-                            </div>
+                            <>
+                                <div className="hint-auto">No Modo Sequencial, cada dia é salvo automaticamente antes de avançar para o próximo.</div>
+                                <div className="row">
+                                    <span>Intervalo (seg):</span>
+                                    <input type="number" min={1} max={30} value={delaySegundos} onChange={(e) => setDelaySegundos(Number(e.target.value))} style={{ width: 65 }} />
+                                </div>
+                            </>
                         )}
 
                         <button className="btn-primary" disabled={executando || Boolean(bloqueado)} onClick={executar}>
@@ -462,7 +497,6 @@ function App() {
                 </>
             )}
 
-            {/* ==================== ABA 2: TURMAS NO SIAP ==================== */}
             {aba === "TURMAS_SIAP" && (
                 <div className="card">
                     <div className="card-title">
@@ -500,7 +534,6 @@ function App() {
                 </div>
             )}
 
-            {/* ==================== ABA 3: PLANILHA SINCRONIZADA ==================== */}
             {aba === "PLANILHA" && (
                 <div className="card">
                     <div className="card-title">
@@ -539,7 +572,6 @@ function App() {
                 </div>
             )}
 
-            {/* ==================== ABA 4: PRESENÇAS & SIMULAÇÃO ==================== */}
             {aba === "PRESENCAS" && (
                 <div className="card">
                     <div className="card-title">

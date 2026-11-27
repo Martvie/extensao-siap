@@ -17,7 +17,6 @@ function detectarTurmasNoSIAP(turmaAtual: string): TurmaSIAPItem[] {
     const lista: TurmaSIAPItem[] = [];
     const vistos = new Set<string>();
 
-    // Se estiver na tela de listagem de diários (DiarioEscolarListagem.aspx), captura as turmas da tabela
     document.querySelectorAll("table tbody tr").forEach((tr) => {
         const celulas = Array.from(tr.querySelectorAll("td")).map((td) => td.textContent?.trim() || "");
         const turmaCelula = celulas.find((t) => /^[1-3][ªº]?\s*[A-Z]\b/i.test(t) && t.length <= 35);
@@ -35,7 +34,6 @@ function detectarTurmasNoSIAP(turmaAtual: string): TurmaSIAPItem[] {
         }
     });
 
-    // Procura <select> de turmas caso exista na página
     document.querySelectorAll<HTMLSelectElement>("select").forEach((sel) => {
         if (sel.id === "selectMesCalendarioMensal" || sel.id === "ddlAnoBase" || sel.id === "ddlSemestre") return;
         const idOuNome = `${sel.id} ${sel.name}`.toLowerCase();
@@ -81,7 +79,6 @@ function extrairAlunosAtivosDOM(): { matricula: string; nome: string; ordem: num
         const codigoSituacao = (item.getAttribute("data-codigosituacao") || "").toUpperCase();
         const descSituacao = (item.getAttribute("data-descricaosituacao") || "").toLowerCase();
 
-        // Ignora transferidos, transferência de curso ou registros bloqueados
         if (bloqueado || codigoSituacao !== "N" || descSituacao.includes("transfer") || descSituacao.includes("remov") || descSituacao.includes("desist")) {
             return;
         }
@@ -102,7 +99,6 @@ function extrairAlunosAtivosDOM(): { matricula: string; nome: string; ordem: num
 function lerContextoSIAP(): ContextoPaginaSIAP {
     const emTelaFrequencia = Boolean(document.querySelector("#cphFuncionalidade_cphCampos_ControleFrequenciaAluno") || document.querySelector(".listaDeAlunos"));
 
-    // 1. Lê Turma e Composição diretamente dos inputs oficiais do SIAP
     const turmaInput = getInputVal("#cphFuncionalidade_cphCampos_txtTurma");
     const composicaoInput = getInputVal("#cphFuncionalidade_cphCampos_txtComposicao");
     const disciplinaInput = getInputVal("#cphFuncionalidade_cphCampos_txtDisciplina");
@@ -110,7 +106,6 @@ function lerContextoSIAP(): ContextoPaginaSIAP {
 
     let turma = turmaInput ? turmaInput.replace(/[ªº]/g, "").replace(/\s+/g, "").toUpperCase() : "Não identificada";
 
-    // Se a composição indicar curso técnico (ex: "162 - Ensino Médio Integrado ... - Técnico em Agronegócio")
     const matchCurso = composicaoInput.match(/Técnico em\s+([A-Za-zÀ-ÿ\s]+)$/i);
     if (turma !== "Não identificada" && matchCurso) {
         const curso = matchCurso[1].trim().toUpperCase();
@@ -122,6 +117,7 @@ function lerContextoSIAP(): ContextoPaginaSIAP {
     const dataSelecionada = dataInput || new Date().toLocaleDateString("pt-BR");
     const alunosAtivos = extrairAlunosAtivosDOM();
     const turmasDisponiveisNoSIAP = detectarTurmasNoSIAP(turma);
+    const colunaFrequenciaPronta = Boolean(document.querySelector(`.listaDeFrequencias[data-data="${dataSelecionada}"]`) || document.querySelector(".listaDeFrequencias"));
 
     return {
         emTelaFrequencia,
@@ -129,6 +125,7 @@ function lerContextoSIAP(): ContextoPaginaSIAP {
         turmasDisponiveisNoSIAP,
         componenteCurricular: disciplinaInput || "Não identificado",
         dataSelecionada,
+        colunaFrequenciaPronta,
         dataFuturaBloqueada: !validarDataNaoFutura(dataSelecionada),
         alunosNaTela: alunosAtivos.map((a) => a.nome),
     };
@@ -147,48 +144,44 @@ function selecionarTurmaNoSIAP(turmaId: string): boolean {
     return false;
 }
 
-async function garantirDataSelecionadaNoSIAP(dataAlvo: string): Promise<void> {
+function dispararTrocaDataNoSIAP(dataAlvo: string): { jaEstavaNaData: boolean; clicou: boolean } {
     const dataAtual = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada");
-    if (dataAtual === dataAlvo) return;
+    const colunaAtual = document.querySelector(`.listaDeFrequencias[data-data="${dataAlvo}"]`);
+
+    if (dataAtual === dataAlvo && colunaAtual) {
+        return { jaEstavaNaData: true, clicou: false };
+    }
 
     const dataCanonica = formatarDataCalendarioSIAP(dataAlvo);
-    if (!dataCanonica) return;
+    if (!dataCanonica) {
+        throw new Error(`Formato de data inválido: ${dataAlvo}`);
+    }
 
     const celulaDia = document.querySelector<HTMLElement>(`#cphFuncionalidade_cphCampos_CalendarioMensal td[data-canonica="${dataCanonica}"]`);
-
-    if (celulaDia) {
-        celulaDia.click();
-        // Aguarda o postback/atualização do acordeão do SIAP carregar a coluna da nova data
-        for (let tentativa = 0; tentativa < 20; tentativa++) {
-            await new Promise((r) => setTimeout(r, 250));
-            const novaData = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada");
-            const colunaCarregada = document.querySelector(`.listaDeFrequencias[data-data="${dataAlvo}"]`);
-            if (novaData === dataAlvo && colunaCarregada) {
-                return;
-            }
-        }
+    if (!celulaDia) {
+        throw new Error(`Dia ${dataAlvo} (${dataCanonica}) não encontrado no calendário visível do SIAP.`);
     }
+
+    window.setTimeout(() => {
+        celulaDia.click();
+    }, 50);
+
+    return { jaEstavaNaData: false, clicou: true };
 }
 
-async function preencherFrequenciaNoDOM(alunosPlanilha: AlunoFrequencia[], autoSave: boolean, dataAlvo?: string): Promise<{ preenchidos: number; naoEncontrados: string[] }> {
-    if (dataAlvo) {
-        await garantirDataSelecionadaNoSIAP(dataAlvo);
-    }
-
+function preencherFrequenciaNoDOM(alunosPlanilha: AlunoFrequencia[], dataAlvo?: string): { preenchidos: number; naoEncontrados: string[] } {
     const dataNaTela = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada") || dataAlvo || "";
 
-    // Mapeia alunos ativos do SIAP exclusivamente pelo NOME COMPLETO NORMALIZADO -> matrícula
     const alunosAtivosSIAP = extrairAlunosAtivosDOM();
     const mapaNomeParaMatricula = new Map<string, string>();
     alunosAtivosSIAP.forEach((a) => {
         mapaNomeParaMatricula.set(normalizarTexto(a.nome), a.matricula);
     });
 
-    // Localiza a coluna de frequência correspondente à data (ou a primeira listaDeFrequencias visível)
     const containerFrequencia = document.querySelector<HTMLElement>(`.listaDeFrequencias[data-data="${dataNaTela}"]`) || document.querySelector<HTMLElement>(".listaDeFrequencias");
 
     if (!containerFrequencia) {
-        throw new Error("Coluna de lançamento de frequência não encontrada na tela do SIAP.");
+        throw new Error(`Coluna de frequência para ${dataNaTela} não encontrada na tela do SIAP.`);
     }
 
     let preenchidos = 0;
@@ -199,12 +192,10 @@ async function preencherFrequenciaNoDOM(alunosPlanilha: AlunoFrequencia[], autoS
         const matricula = mapaNomeParaMatricula.get(nomeNorm);
 
         if (!matricula) {
-            // Aluno está na planilha mas não está ativo no SIAP (transferido/removido ou grafia diferente)
             naoEncontrados.push(alunoPlanilha.nome);
             continue;
         }
 
-        // Busca todas as células dessa matrícula nessa data (caso haja mais de 1 aula geminada no mesmo dia)
         const celulasAluno = Array.from(containerFrequencia.querySelectorAll<HTMLElement>(`.itens .item[data-matricula="${matricula}"]`));
 
         if (celulasAluno.length === 0) {
@@ -222,7 +213,6 @@ async function preencherFrequenciaNoDOM(alunosPlanilha: AlunoFrequencia[], autoS
 
             const ausenteAtual = (celula.getAttribute("data-ausente") || "").toLowerCase() === "true";
 
-            // Alterna apenas se o estado atual no SIAP for diferente do da planilha
             if (ausenteAtual !== desejaFalta) {
                 celula.click();
             }
@@ -234,55 +224,54 @@ async function preencherFrequenciaNoDOM(alunosPlanilha: AlunoFrequencia[], autoS
         }
     }
 
-    if (autoSave) {
-        const btnSalvar = document.querySelector<HTMLElement>("#cphFuncionalidade_btnAlterar");
-        if (btnSalvar) {
-            await new Promise((r) => setTimeout(r, 300));
-            btnSalvar.click();
-        }
-    }
-
     return { preenchidos, naoEncontrados };
 }
 
-// ============================================================================
-// MONITORAMENTO AUTOMÁTICO DE MUDANÇA DE TURMA / DATA NO SIAP
-// ============================================================================
-let ultimaAssinaturaContexto = "";
-let debounceTimer: number | undefined;
-
-function verificarENotificarMudanca() {
-    clearTimeout(debounceTimer);
-    debounceTimer = window.setTimeout(() => {
-        const ctx = lerContextoSIAP();
-        const assinatura = `${ctx.turma}|${ctx.dataSelecionada}|${ctx.alunosNaTela.length}`;
-        if (assinatura !== ultimaAssinaturaContexto) {
-            ultimaAssinaturaContexto = assinatura;
-            chrome.runtime
-                .sendMessage({
-                    acao: "CONTEXTO_SIAP_ATUALIZADO",
-                    payload: ctx,
-                })
-                .catch(() => {});
-        }
-    }, 400);
+function dispararSalvarNoSIAP(): void {
+    const btnSalvar = document.querySelector<HTMLElement>("#cphFuncionalidade_btnAlterar");
+    if (!btnSalvar) {
+        throw new Error("Botão Salvar (#cphFuncionalidade_btnAlterar) não encontrado na tela do SIAP.");
+    }
+    // Agenda o clique 60ms depois para responder ao popup ANTES do postback do ASP.NET
+    window.setTimeout(() => {
+        btnSalvar.click();
+    }, 60);
 }
 
-const observer = new MutationObserver(() => verificarENotificarMudanca());
-observer.observe(document.body, { childList: true, subtree: true, attributes: true });
-
+// ============================================================================
+// EXECUÇÃO 100% SOB DEMANDA (ZERO OBSERVERS RODANDO EM SEGUNDO PLANO)
+// ============================================================================
 chrome.runtime.onMessage.addListener((msg: MensagemExtensao, _sender, sendResponse) => {
-    if (msg.acao === "LER_CONTEXTO_SIAP") {
-        const ctx = lerContextoSIAP();
-        ultimaAssinaturaContexto = `${ctx.turma}|${ctx.dataSelecionada}|${ctx.alunosNaTela.length}`;
-        sendResponse({ ok: true, dados: ctx });
-    } else if (msg.acao === "SELECIONAR_TURMA_SIAP") {
-        const trocou = selecionarTurmaNoSIAP(msg.payload.turmaId);
-        sendResponse({ ok: trocou, erro: trocou ? undefined : "Seletor de turma não encontrado nesta tela." });
-    } else if (msg.acao === "PREENCHER_DIA_SIAP") {
-        preencherFrequenciaNoDOM(msg.payload.alunos, msg.payload.autoSave, msg.payload.data)
-            .then((res) => sendResponse({ ok: true, dados: res }))
-            .catch((err) => sendResponse({ ok: false, erro: err.message }));
-        return true;
+    try {
+        if (msg.acao === "LER_CONTEXTO_SIAP") {
+            sendResponse({ ok: true, dados: lerContextoSIAP() });
+            return;
+        }
+
+        if (msg.acao === "SELECIONAR_TURMA_SIAP") {
+            const trocou = selecionarTurmaNoSIAP(msg.payload.turmaId);
+            sendResponse({ ok: trocou, erro: trocou ? undefined : "Seletor de turma não encontrado nesta tela." });
+            return;
+        }
+
+        if (msg.acao === "SELECIONAR_DATA_SIAP") {
+            const resultado = dispararTrocaDataNoSIAP(msg.payload.data);
+            sendResponse({ ok: true, dados: resultado });
+            return;
+        }
+
+        if (msg.acao === "PREENCHER_DIA_SIAP") {
+            const res = preencherFrequenciaNoDOM(msg.payload.alunos, msg.payload.data);
+            sendResponse({ ok: true, dados: res });
+            return;
+        }
+
+        if (msg.acao === "SALVAR_DIA_SIAP") {
+            dispararSalvarNoSIAP();
+            sendResponse({ ok: true });
+            return;
+        }
+    } catch (err: any) {
+        sendResponse({ ok: false, erro: err?.message || "Erro no script do SIAP." });
     }
 });

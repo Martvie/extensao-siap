@@ -109,10 +109,12 @@ export class SheetsService {
             throw new Error(res.erro || "Erro ao buscar lote de frequência.");
         }
 
+        const alunosLimpos = (res.alunos || []).filter((a) => a.nome && !a.nome.toLowerCase().startsWith("calculada com base") && !a.nome.toLowerCase().startsWith("faltas justificadas") && !a.nome.toLowerCase().startsWith("legenda"));
+
         return {
             turmaId: res.turmaId || turmaId,
             data: res.data || dataAlvo,
-            alunos: res.alunos || [],
+            alunos: alunosLimpos,
             simulado: false,
         };
     }
