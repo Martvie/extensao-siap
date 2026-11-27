@@ -5,19 +5,26 @@
     "type": "module",
     "scripts": {
         "dev": "vite",
-        "build": "tsc && vite build"
+        "build": "tsc && vite build",
+        "sync": "tsx sync-frequencia.ts",
+        "sync:check": "tsc -p tsconfig.sync.json"
     },
     "dependencies": {
+        "dotenv": "^18.0.10",
+        "googleapis": "^190.0.0",
         "lucide-react": "^0.454.0",
+        "pdfjs-dist": "^6.5.438",
         "react": "^18.3.1",
         "react-dom": "^18.3.1"
     },
     "devDependencies": {
         "@crxjs/vite-plugin": "^2.0.0-beta.28",
         "@types/chrome": "^0.0.278",
+        "@types/node": "^26.6.11",
         "@types/react": "^18.3.12",
         "@types/react-dom": "^18.3.1",
         "@vitejs/plugin-react": "^4.3.3",
+        "tsx": "^4.23.15",
         "typescript": "^5.6.3",
         "vite": "^5.4.10"
     }

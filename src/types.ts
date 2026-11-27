@@ -1,54 +1,82 @@
-export type StatusPresenca = "PRESENTE" | "FALTA";
-
 export interface AlunoFrequencia {
-    ordem?: number;
+    ordem: number;
     nome: string;
-    status: StatusPresenca;
+    status: "PRESENTE" | "FALTA";
 }
 
 export interface LoteFrequenciaDia {
     turmaId: string;
-    data: string; // DD/MM/AAAA
+    data: string;
     alunos: AlunoFrequencia[];
+    simulado?: boolean;
+}
+
+export interface TurmaPlanilhaResumo {
+    turma: string;
+    totalAlunos: number;
+    dias: string[];
+}
+
+export interface TurmaSIAPItem {
+    id: string;
+    nome: string;
+    ativa: boolean;
 }
 
 export interface ContextoPaginaSIAP {
-    emTelaFrequencia: boolean;
     turma: string;
-    componenteCurricular: string;
-    dataSelecionada: string; // DD/MM/AAAA
+    dataSelecionada: string;
     dataFuturaBloqueada: boolean;
+    emTelaFrequencia?: boolean;
+    componenteCurricular?: string;
     alunosNaTela: string[];
+    turmasDisponiveisNoSIAP: TurmaSIAPItem[];
+    [key: string]: any;
 }
 
 export interface MensagemExtensao {
-    acao: "LER_CONTEXTO_SIAP" | "PREENCHER_DIA_SIAP" | "BUSCAR_DIAS_DISPONIVEIS" | "BUSCAR_LOTE_DIA";
+    acao: string;
     payload?: any;
 }
 
 export function normalizarTexto(texto: string): string {
-    return texto
-        .toLowerCase()
+    return String(texto || "")
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[ª°\-_.\s]+/g, " ")
+        .toUpperCase()
+        .replace(/[^A-Z0-9\s]/g, " ")
+        .replace(/\s+/g, " ")
         .trim();
 }
 
-export function normalizarTurma(turma: string): string {
-    return normalizarTexto(turma)
+export function normalizarTurma(nome: string): string {
+    return String(nome || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toUpperCase()
+        .replace(/[ªº°\-_.]/g, " ")
+        .replace(/\b(TURMA|SALA|SERIE|ENSINO|MEDIO|TECNICO|INTEGRADO|EM)\b/g, " ")
+        .replace(/\bAGRONEGOCIO\b/g, "AGRO")
+        .replace(/\bMARKETING\b/g, "MKT")
+        .replace(/\bADMINISTRACAO\b/g, "ADM")
+        .replace(/\bINFORMATICA\b/g, "INFO")
         .replace(/\s+/g, "")
-        .replace(/turma|sala/g, "");
+        .trim();
 }
 
 export function validarDataNaoFutura(dataStr: string): boolean {
-    const partes = dataStr.split("/").map(Number);
-    if (partes.length !== 3) return false;
+    const match = String(dataStr || "")
+        .trim()
+        .match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (!match) return false;
 
-    const [dia, mes, ano] = partes;
-    const dataAlvo = new Date(ano, mes - 1, dia);
+    const dia = Number(match[1]);
+    const mes = Number(match[2]) - 1;
+    const ano = Number(match[3]);
+
+    const dataAlvo = new Date(ano, mes, dia, 0, 0, 0, 0);
     const hoje = new Date();
-    hoje.setHours(0, 0, 0, 0);
+    hoje.setHours(23, 59, 59, 999);
 
-    return dataAlvo <= hoje;
+    return dataAlvo.getTime() <= hoje.getTime();
 }
