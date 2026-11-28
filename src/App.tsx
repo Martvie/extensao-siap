@@ -1,106 +1,192 @@
-import { AlertCircle, Calendar, CheckCircle2, ClipboardList, Database, Download, FlaskConical, GraduationCap, Layers, Play, RefreshCw, Settings, ShieldAlert, Sparkles } from "lucide-react";
+import { CheckCircle2, ClipboardList, Database, Download, FlaskConical, GraduationCap, RefreshCw, Settings, Sparkles } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
+import styled from "styled-components";
+import { ConferirChamadaPage } from "./pages/ConferirChamadaPage";
+import { LancarPresencasPage, ProgressoLote } from "./pages/LancarPresencasPage";
+import { PlanilhaPage } from "./pages/PlanilhaPage";
+import { TurmasSiapPage } from "./pages/TurmasSiapPage";
 import { SheetsService } from "./sheets-service";
+import { ButtonOutline, Card, GlobalStyle, Label } from "./styles/GlobalStyles";
 import { ContextoPaginaSIAP, LoteFrequenciaDia, normalizarTurma, TurmaPlanilhaResumo, validarDataNaoFutura } from "./types";
 import { InfoAtualizacao, verificarAtualizacaoGitHub } from "./update-checker";
 
-const estilos = `
-  :root { font-family: Inter, system-ui, sans-serif; font-size: 13.5px; color: #1e293b; background: #f8fafc; }
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 0; min-width: 320px; overflow-x: hidden; }
-  .container { padding: 10px; display: flex; flex-direction: column; gap: 8px; max-width: 100%; }
-  .header { display: flex; justify-content: space-between; align-items: center; gap: 6px; background: #0f172a; color: #fff; padding: 10px; border-radius: 9px; }
-  .header h1 { font-size: 14px; margin: 0 0 2px 0; white-space: nowrap; }
-  .badge { font-size: 10.5px; color: #4ade80; display: block; }
-  .badge-sim { font-size: 10.5px; color: #c084fc; font-weight: 600; display: block; }
-  .badge-warn { font-size: 10.5px; color: #fbbf24; display: block; }
-  .actions { display: flex; gap: 4px; flex-shrink: 0; }
-  .btn-icon { background: #1e293b; border: 1px solid #334155; color: #e2e8f0; padding: 5px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
-  .btn-icon:hover { background: #334155; }
-  .update-banner { display: flex; justify-content: space-between; align-items: center; gap: 6px; background: #dcfce7; border: 1px solid #86efac; color: #166534; padding: 7px 9px; border-radius: 8px; font-size: 11.5px; }
-  .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; background: #e2e8f0; padding: 3px; border-radius: 8px; }
-  .tab { border: none; background: transparent; padding: 6px 2px; border-radius: 6px; font-size: 10.5px; font-weight: 600; color: #475569; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; line-height: 1.15; text-align: center; min-width: 0; overflow: hidden; }
-  .tab.active { background: #fff; color: #0f172a; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
-  .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
-  .card-title { font-size: 12px; font-weight: 700; color: #334155; margin: 0 0 8px 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .status-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .status-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 7px; padding: 7px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .status-box.ok { border-color: #bbf7d0; background: #f0fdf4; }
-  .status-box.warn { border-color: #fde68a; background: #fffbeb; }
-  .status-label { font-size: 9.5px; font-weight: 700; text-transform: uppercase; color: #64748b; }
-  .status-val { font-size: 11.5px; font-weight: 700; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .status-sub { font-size: 10.5px; color: #475569; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .mode-selector { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .mode-btn { border: 1.5px solid #cbd5e1; background: #fff; border-radius: 8px; padding: 8px 7px; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 3px; transition: all 0.15s; min-width: 0; }
-  .mode-btn:hover:not(:disabled) { border-color: #93c5fd; background: #f8fafc; }
-  .mode-btn.selected { border-color: #2563eb; background: #eff6ff; }
-  .mode-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-  .mode-title { font-size: 11.5px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 4px; }
-  .mode-desc { font-size: 10px; color: #475569; line-height: 1.25; }
-  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0; font-size: 12.5px; }
-  .alert { display: flex; gap: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 9px; border-radius: 8px; font-size: 11.5px; }
-  .alert p { margin: 2px 0 0 0; }
-  .warn-inline { display: flex; gap: 7px; align-items: flex-start; background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; padding: 8px; border-radius: 7px; font-size: 11px; line-height: 1.3; }
-  .guide-box { display: flex; gap: 7px; align-items: flex-start; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 8px 9px; border-radius: 8px; font-size: 11px; line-height: 1.35; }
-  .sim-banner { display: flex; justify-content: space-between; align-items: center; gap: 6px; background: #f3e8ff; border: 1px solid #d8b4fe; color: #6b21a8; padding: 7px 9px; border-radius: 8px; font-size: 11.5px; }
-  .controls { display: flex; flex-direction: column; gap: 9px; }
-  .label { display: flex; align-items: center; gap: 5px; font-weight: 600; font-size: 11.5px; color: #334155; }
-  select, input[type="url"], input[type="number"] { padding: 7px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 12.5px; width: 100%; background: #fff; }
-  .switch { display: flex; align-items: center; gap: 7px; font-size: 12px; cursor: pointer; background: #f8fafc; padding: 7px 8px; border-radius: 7px; border: 1px solid #e2e8f0; }
-  .hint-auto { font-size: 11px; color: #0369a1; background: #e0f2fe; border: 1px solid #bae6fd; padding: 8px 9px; border-radius: 7px; line-height: 1.35; display: flex; flex-direction: column; gap: 6px; }
-  .hint-auto.running { color: #1e40af; background: #eff6ff; border-color: #93c5fd; }
-  .hint-auto.done { color: #166534; background: #dcfce7; border-color: #86efac; }
-  .progress-wrap { width: 100%; height: 8px; background: #cbd5e1; border-radius: 99px; overflow: hidden; }
-  .progress-fill { height: 100%; background: #2563eb; border-radius: 99px; transition: width 0.35s ease; }
-  .progress-fill.done { background: #16a34a; }
-  .progress-meta { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; font-weight: 700; }
-  .btn-primary { margin-top: 2px; background: #2563eb; color: #fff; border: none; padding: 10px; border-radius: 8px; font-size: 12.5px; font-weight: 700; cursor: pointer; display: flex; justify-content: center; align-items: center; gap: 7px; box-shadow: 0 2px 4px rgba(37, 99, 235, 0.25); }
-  .btn-primary:hover:not(:disabled) { background: #1d4ed8; }
-  .btn-primary:disabled { background: #94a3b8; box-shadow: none; cursor: not-allowed; }
-  .btn-sec { margin-top: 8px; background: #0f172a; color: #fff; border: none; padding: 8px; border-radius: 6px; cursor: pointer; width: 100%; font-weight: 600; }
-  .btn-outline { background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; padding: 4px 7px; border-radius: 6px; font-size: 10.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-  .btn-outline:hover { background: #e2e8f0; }
-  .btn-sim { background: #7e22ce; color: #fff; border: none; padding: 4px 8px; border-radius: 6px; font-size: 10.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-  .btn-sim:hover { background: #6b21a8; }
-  .turma-item { border: 1px solid #e2e8f0; border-radius: 7px; padding: 7px 9px; margin-bottom: 7px; display: flex; flex-direction: column; gap: 5px; }
-  .turma-item.ativa { border-color: #2563eb; background: #eff6ff; }
-  .turma-header { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; }
-  .pill-ok { background: #dcfce7; color: #166534; font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 99px; white-space: nowrap; }
-  .pill-miss { background: #f1f5f9; color: #64748b; font-size: 9.5px; font-weight: 600; padding: 2px 6px; border-radius: 99px; white-space: nowrap; }
-  .dias-grid { display: flex; flex-wrap: wrap; gap: 4px; }
-  .dia-chip { background: #e0e7ff; color: #1e40af; border: 1px solid #c7d2fe; font-size: 10.5px; font-weight: 600; padding: 3px 6px; border-radius: 5px; cursor: pointer; }
-  .dia-chip:hover { background: #2563eb; color: #fff; }
-  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
-  .preview-stats { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 10.5px; }
-  .stat-p { background: #dcfce7; color: #166534; padding: 2px 7px; border-radius: 99px; font-weight: 700; }
-  .stat-f { background: #fee2e2; color: #991b1b; padding: 2px 7px; border-radius: 99px; font-weight: 700; }
-  .chamada-list { max-height: 210px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 6px; }
-  .chamada-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 5px 7px; font-size: 11px; border-bottom: 1px solid #f1f5f9; }
-  .chamada-row:last-child { border-bottom: none; }
-  .chamada-row.falta { background: #fef2f2; }
-  .status-p { color: #16a34a; font-weight: 700; white-space: nowrap; }
-  .status-f { color: #dc2626; font-weight: 700; background: #fee2e2; padding: 1px 5px; border-radius: 4px; white-space: nowrap; }
-  .log-box { background: #0f172a; color: #e2e8f0; }
-  .log-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 600; color: #94a3b8; margin-bottom: 6px; }
-  .log-list { max-height: 110px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; font-family: monospace; font-size: 10.5px; }
-  .log-item { border-bottom: 1px solid #1e293b; padding-bottom: 3px; word-break: break-word; }
-`;
-
 type AbaAtiva = "LANCAR" | "TURMAS_SIAP" | "PLANILHA" | "PRESENCAS";
-
-interface ProgressoLote {
-    atual: number;
-    total: number;
-    diaAtual: string;
-    concluido: boolean;
-}
 
 interface StatusCalendarioSIAP {
     diasComAulaNoMes: string[];
     diasJaLancados: string[];
     diasSemAulaNaPlanilha: string[];
 }
+
+const Container = styled.div`
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 100%;
+`;
+
+const Header = styled.header`
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    background: #0f172a;
+    color: #fff;
+    padding: 10px;
+    border-radius: 9px;
+
+    h1 {
+        font-size: 14px;
+        margin: 0 0 2px 0;
+        white-space: nowrap;
+    }
+`;
+
+const HeaderBadge = styled.span<{ $variant: "ok" | "sim" | "warn" }>`
+    font-size: 10.5px;
+    display: block;
+    font-weight: ${(props) => (props.$variant === "sim" ? 600 : 400)};
+    color: ${(props) => (props.$variant === "sim" ? "#c084fc" : props.$variant === "ok" ? "#4ade80" : "#fbbf24")};
+`;
+
+const HeaderActions = styled.div`
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+`;
+
+const ButtonIcon = styled.button`
+    background: #1e293b;
+    border: 1px solid #334155;
+    color: #e2e8f0;
+    padding: 5px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    &:hover {
+        background: #334155;
+    }
+`;
+
+const UpdateBanner = styled.div`
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    background: #dcfce7;
+    border: 1px solid #86efac;
+    color: #166534;
+    padding: 7px 9px;
+    border-radius: 8px;
+    font-size: 11.5px;
+`;
+
+const DownloadLink = styled.a`
+    background: #16a34a;
+    color: #fff;
+    border: none;
+    text-decoration: none;
+    padding: 4px 7px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+`;
+
+const SimBanner = styled.div`
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    background: #f3e8ff;
+    border: 1px solid #d8b4fe;
+    color: #6b21a8;
+    padding: 7px 9px;
+    border-radius: 8px;
+    font-size: 11.5px;
+`;
+
+const ButtonSec = styled.button`
+    margin-top: 8px;
+    background: #0f172a;
+    color: #fff;
+    border: none;
+    padding: 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    width: 100%;
+    font-weight: 600;
+`;
+
+const TabsNav = styled.nav`
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
+    background: #e2e8f0;
+    padding: 3px;
+    border-radius: 8px;
+`;
+
+const TabButton = styled.button<{ $active: boolean }>`
+    border: none;
+    background: ${(props) => (props.$active ? "#fff" : "transparent")};
+    padding: 6px 2px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: ${(props) => (props.$active ? "#0f172a" : "#475569")};
+    box-shadow: ${(props) => (props.$active ? "0 1px 3px rgba(0, 0, 0, 0.1)" : "none")};
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    line-height: 1.15;
+    text-align: center;
+    min-width: 0;
+    overflow: hidden;
+`;
+
+const LogCard = styled(Card)`
+    background: #0f172a;
+    color: #e2e8f0;
+`;
+
+const LogHead = styled.div`
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+    color: #94a3b8;
+    margin-bottom: 6px;
+`;
+
+const LogList = styled.div`
+    max-height: 110px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-family: monospace;
+    font-size: 10.5px;
+`;
+
+const LogItem = styled.div`
+    border-bottom: 1px solid #1e293b;
+    padding-bottom: 3px;
+    word-break: break-word;
+`;
 
 function App() {
     const [aba, setAba] = useState<AbaAtiva>("LANCAR");
@@ -597,401 +683,88 @@ function App() {
         }
     };
 
-    const siapPronto = Boolean(contexto?.emTelaFrequencia && contexto.alunosNaTela.length > 0);
-    const podeOperar = siapPronto || modoSimulado;
-    const diaIndividualNaPlanilha = Boolean(dataAlvo && diasDisponiveis.includes(dataAlvo));
-    const diaIndividualSemAula = Boolean(dataAlvo && diasSemAulaSIAP.includes(dataAlvo));
-    const diaIndividualJaLancado = Boolean(dataAlvo && diasJaLancadosSIAP.includes(dataAlvo));
-    const bloqueadoDataFutura = Boolean(contexto?.dataFuturaBloqueada || (dataAlvo && !validarDataNaoFutura(dataAlvo)));
-    const bloquearBotaoExecutar = executando || !podeOperar || bloqueadoDataFutura || diasDisponiveis.length === 0 || (modoSequencial && diasPendentes.length === 0) || (!modoSequencial && (!diaIndividualNaPlanilha || diaIndividualSemAula));
-
     const conectada = Boolean(apiUrl);
-    const turmaObjAtual = resumoPlanilha.find((t) => t.turma === turmaPresencaSel);
-    const diasDaTurmaSel = turmaObjAtual?.dias || [];
-    const totalPresentes = loteVisualizado?.alunos.filter((a) => a.status === "PRESENTE").length ?? 0;
-    const totalFaltas = loteVisualizado?.alunos.filter((a) => a.status === "FALTA").length ?? 0;
-    const percentualProgresso = progressoLote && progressoLote.total > 0 ? Math.round((progressoLote.atual / progressoLote.total) * 100) : 0;
 
     return (
-        <div className="container">
-            <style>{estilos}</style>
+        <Container>
+            <GlobalStyle />
 
-            <header className="header">
+            <Header>
                 <div style={{ minWidth: 0 }}>
                     <h1>SIAP Frequência</h1>
-                    {modoSimulado ? <span className="badge-sim">● Modo Simulação</span> : conectada ? <span className="badge">● Planilha Conectada</span> : <span className="badge-warn">● Configure a Planilha</span>}
+                    {modoSimulado ? <HeaderBadge $variant="sim">● Modo Simulação</HeaderBadge> : conectada ? <HeaderBadge $variant="ok">● Planilha Conectada</HeaderBadge> : <HeaderBadge $variant="warn">● Configure a Planilha</HeaderBadge>}
                 </div>
-                <div className="actions">
-                    <button className="btn-icon" title={modoSimulado ? "Sair da Simulação" : "Testar com Dados Simulados"} onClick={alternarModoSimulado}>
+                <HeaderActions>
+                    <ButtonIcon title={modoSimulado ? "Sair da Simulação" : "Testar com Dados Simulados"} onClick={alternarModoSimulado}>
                         <FlaskConical size={15} color={modoSimulado ? "#c084fc" : "#e2e8f0"} />
-                    </button>
-                    <button className="btn-icon" title="Forçar atualização da planilha, tela e versão" onClick={() => sincronizarTudo(true)}>
+                    </ButtonIcon>
+                    <ButtonIcon title="Forçar atualização da planilha, tela e versão" onClick={() => sincronizarTudo(true)}>
                         <RefreshCw size={15} />
-                    </button>
-                    <button className="btn-icon" title="Configurações da Planilha" onClick={() => setMostrarConfig(!mostrarConfig)}>
+                    </ButtonIcon>
+                    <ButtonIcon title="Configurações da Planilha" onClick={() => setMostrarConfig(!mostrarConfig)}>
                         <Settings size={15} />
-                    </button>
-                </div>
-            </header>
+                    </ButtonIcon>
+                </HeaderActions>
+            </Header>
 
             {atualizacao?.temAtualizacao && (
-                <div className="update-banner">
+                <UpdateBanner>
                     <span>
                         <strong>Nova versão ({atualizacao.versaoNova})</strong> disponível!
                     </span>
-                    <a href={atualizacao.urlDownload} target="_blank" rel="noreferrer" className="btn-outline" style={{ background: "#16a34a", color: "#fff", border: "none", textDecoration: "none" }}>
+                    <DownloadLink href={atualizacao.urlDownload} target="_blank" rel="noreferrer">
                         <Download size={12} /> Baixar
-                    </a>
-                </div>
+                    </DownloadLink>
+                </UpdateBanner>
             )}
 
             {modoSimulado && (
-                <div className="sim-banner">
+                <SimBanner>
                     <span>
                         <strong>Simulador:</strong> dados de teste.
                     </span>
-                    <button className="btn-outline" onClick={alternarModoSimulado}>
-                        Usar Real
-                    </button>
-                </div>
+                    <ButtonOutline onClick={alternarModoSimulado}>Usar Real</ButtonOutline>
+                </SimBanner>
             )}
 
             {mostrarConfig && (
-                <div className="card">
-                    <label className="label">Link da Planilha (Apps Script /exec):</label>
+                <Card>
+                    <Label>Link da Planilha (Apps Script /exec):</Label>
                     <input type="url" placeholder="https://script.google.com/macros/s/.../exec" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} style={{ marginTop: 6 }} />
-                    <button className="btn-sec" onClick={salvarConfig}>
-                        Salvar Link
-                    </button>
+                    <ButtonSec onClick={salvarConfig}>Salvar Link</ButtonSec>
                     {urlBuildPadrao && apiUrl !== urlBuildPadrao && (
-                        <button className="btn-outline" style={{ width: "100%", marginTop: 6, justifyContent: "center" }} onClick={restaurarUrlBuild}>
+                        <ButtonOutline style={{ width: "100%", marginTop: 6, justifyContent: "center" }} onClick={restaurarUrlBuild}>
                             Restaurar Link Padrão
-                        </button>
+                        </ButtonOutline>
                     )}
-                </div>
+                </Card>
             )}
 
-            <nav className="tabs">
-                <button className={`tab ${aba === "LANCAR" ? "active" : ""}`} onClick={() => setAba("LANCAR")}>
+            <TabsNav>
+                <TabButton $active={aba === "LANCAR"} onClick={() => setAba("LANCAR")}>
                     <Sparkles size={13} /> Lançar Presenças
-                </button>
-                <button className={`tab ${aba === "TURMAS_SIAP" ? "active" : ""}`} onClick={() => setAba("TURMAS_SIAP")}>
+                </TabButton>
+                <TabButton $active={aba === "TURMAS_SIAP"} onClick={() => setAba("TURMAS_SIAP")}>
                     <GraduationCap size={13} /> Turmas (SIAP)
-                </button>
-                <button className={`tab ${aba === "PLANILHA" ? "active" : ""}`} onClick={() => setAba("PLANILHA")}>
+                </TabButton>
+                <TabButton $active={aba === "PLANILHA"} onClick={() => setAba("PLANILHA")}>
                     <Database size={13} /> Planilha ({resumoPlanilha.length})
-                </button>
-                <button className={`tab ${aba === "PRESENCAS" ? "active" : ""}`} onClick={() => setAba("PRESENCAS")}>
+                </TabButton>
+                <TabButton $active={aba === "PRESENCAS"} onClick={() => setAba("PRESENCAS")}>
                     <ClipboardList size={13} /> Conferir Chamada
-                </button>
-            </nav>
+                </TabButton>
+            </TabsNav>
 
-            {aba === "LANCAR" && (
-                <>
-                    <div className="status-grid">
-                        <div className={`status-box ${siapPronto ? "ok" : "warn"}`}>
-                            <span className="status-label">1. Tela do SIAP</span>
-                            <span className="status-val">{siapPronto ? contexto?.turma : "Fora da chamada"}</span>
-                            <span className="status-sub">{siapPronto ? `${contexto?.alunosNaTela.length} ativos${contexto?.quantidadeAulasDia && contexto.quantidadeAulasDia > 1 ? ` • ${contexto.quantidadeAulasDia} aulas/dia` : ""}` : "Abra a Frequência"}</span>
-                        </div>
-                        <div className={`status-box ${diasDisponiveis.length > 0 ? "ok" : "warn"}`}>
-                            <span className="status-label">2. Planilha</span>
-                            <span className="status-val">{diasDisponiveis.length > 0 ? `${diasPendentes.length} pendente(s)` : "Nenhum dia"}</span>
-                            <span className="status-sub">{diasDisponiveis.length > 0 ? `${diasJaLancadosSIAP.length} lançado(s) • ${diasSemAulaSIAP.length} sem aula` : "Sem registros"}</span>
-                        </div>
-                    </div>
+            {aba === "LANCAR" && <LancarPresencasPage contexto={contexto} modoSimulado={modoSimulado} diasDisponiveis={diasDisponiveis} diasPendentes={diasPendentes} diasJaLancadosSIAP={diasJaLancadosSIAP} diasSemAulaSIAP={diasSemAulaSIAP} dataAlvo={dataAlvo} setDataAlvo={setDataAlvo} autoSave={autoSave} setAutoSave={setAutoSave} modoSequencial={modoSequencial} selecionarModo={selecionarModo} delaySegundos={delaySegundos} setDelaySegundos={setDelaySegundos} executando={executando} progressoLote={progressoLote} executar={executar} />}
 
-                    {!podeOperar && (
-                        <div className="guide-box">
-                            <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-                            <div>
-                                <strong>Preenchimento bloqueado:</strong> Abra no SIAP a tela <em>Diário Escolar → Frequência</em> da turma para liberar.
-                            </div>
-                        </div>
-                    )}
+            {aba === "TURMAS_SIAP" && <TurmasSiapPage contexto={contexto} resumoPlanilha={resumoPlanilha} onRelerTela={() => sincronizarTudo(false)} onTrocarTurma={trocarTurmaNoSIAP} />}
 
-                    {bloqueadoDataFutura && (
-                        <div className="alert">
-                            <ShieldAlert size={18} style={{ flexShrink: 0 }} />
-                            <div>
-                                <strong>Data Futura Bloqueada</strong>
-                                <p>O SIAP não permite lançar frequência para dias futuros.</p>
-                            </div>
-                        </div>
-                    )}
+            {aba === "PLANILHA" && <PlanilhaPage contexto={contexto} resumoPlanilha={resumoPlanilha} carregandoPlanilha={carregandoPlanilha} onAtualizar={() => carregarResumoPlanilha(true)} onAbrirDia={abrirNaAbaPresencas} />}
 
-                    <div className="card controls">
-                        <label className="label">Como deseja lançar?</label>
-                        <div className="mode-selector">
-                            <button type="button" className={`mode-btn ${!modoSequencial ? "selected" : ""}`} disabled={executando || !podeOperar} onClick={() => selecionarModo(false)}>
-                                <span className="mode-title">
-                                    <Calendar size={12} /> Apenas 1 Dia
-                                </span>
-                                <span className="mode-desc">Preenche a data escolhida.</span>
-                            </button>
+            {aba === "PRESENCAS" && <ConferirChamadaPage resumoPlanilha={resumoPlanilha} modoSimulado={modoSimulado} onAlternarSimulado={alternarModoSimulado} turmaPresencaSel={turmaPresencaSel} diaPresencaSel={diaPresencaSel} loteVisualizado={loteVisualizado} carregandoLote={carregandoLote} onCarregarChamada={carregarChamada} onAplicarDiaNoLancamento={aplicarDiaNoLancamento} />}
 
-                            <button type="button" className={`mode-btn ${modoSequencial ? "selected" : ""}`} disabled={executando || !podeOperar || diasPendentes.length === 0} onClick={() => selecionarModo(true)}>
-                                <span className="mode-title">
-                                    <Layers size={12} /> Pendentes ({diasPendentes.length})
-                                </span>
-                                <span className="mode-desc">{diasJaLancadosSIAP.length > 0 || diasSemAulaSIAP.length > 0 ? "Só dias com aula pendentes." : "Preenche e salva em sequência."}</span>
-                            </button>
-                        </div>
-
-                        {!modoSequencial ? (
-                            <>
-                                <div>
-                                    <label className="label" style={{ marginBottom: 4 }}>
-                                        Dia selecionado:
-                                    </label>
-                                    <select value={dataAlvo} onChange={(e) => setDataAlvo(e.target.value)} disabled={executando || !podeOperar}>
-                                        {contexto?.dataSelecionada && !diasDisponiveis.includes(contexto.dataSelecionada) && <option value={contexto.dataSelecionada}>{contexto.dataSelecionada} (No SIAP — Não está na planilha)</option>}
-                                        {diasDisponiveis.map((d) => {
-                                            const jaLancado = diasJaLancadosSIAP.includes(d);
-                                            const semAula = diasSemAulaSIAP.includes(d);
-                                            return (
-                                                <option key={d} value={d}>
-                                                    {d} {semAula ? "(Sem aula nesta matéria)" : jaLancado ? "(Já lançado no SIAP)" : d === contexto?.dataSelecionada ? "(Aberto no SIAP • Pendente)" : "(Pendente)"}
-                                                </option>
-                                            );
-                                        })}
-                                    </select>
-                                </div>
-
-                                {podeOperar && dataAlvo && !diaIndividualNaPlanilha && (
-                                    <div className="warn-inline">
-                                        <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-                                        <div>
-                                            <strong>Este dia ({dataAlvo}) não está presente na planilha.</strong> Escolha uma data da planilha acima ou clique em <strong>Pendentes ({diasPendentes.length})</strong>.
-                                        </div>
-                                    </div>
-                                )}
-
-                                {podeOperar && diaIndividualNaPlanilha && diaIndividualSemAula && (
-                                    <div className="warn-inline">
-                                        <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-                                        <div>
-                                            <strong>Sem aula nesta disciplina ({dataAlvo}):</strong> O calendário do SIAP indica que esta matéria não tem aula neste dia (ou é feriado). Escolha outro dia ou use <strong>Pendentes ({diasPendentes.length})</strong>.
-                                        </div>
-                                    </div>
-                                )}
-
-                                {podeOperar && diaIndividualNaPlanilha && !diaIndividualSemAula && diaIndividualJaLancado && (
-                                    <div className="guide-box">
-                                        <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-                                        <div>
-                                            <strong>Aviso:</strong> O dia <strong>{dataAlvo}</strong> já aparece como lançado no SIAP. Se clicar abaixo, ele será atualizado novamente.
-                                        </div>
-                                    </div>
-                                )}
-
-                                <label className="switch">
-                                    <input type="checkbox" checked={autoSave} onChange={(e) => setAutoSave(e.target.checked)} disabled={executando || !podeOperar} />
-                                    <span>Salvar automaticamente após marcar</span>
-                                </label>
-                            </>
-                        ) : (
-                            <>
-                                {progressoLote ? (
-                                    <div className={`hint-auto ${progressoLote.concluido ? "done" : "running"}`}>
-                                        <div className="progress-meta">
-                                            <span>{progressoLote.concluido ? "✅ Lançamento concluído!" : `⏳ Aguarde o lançamento (${progressoLote.diaAtual})...`}</span>
-                                            <span>
-                                                {progressoLote.atual}/{progressoLote.total} ({percentualProgresso}%)
-                                            </span>
-                                        </div>
-                                        <div className="progress-wrap">
-                                            <div className={`progress-fill ${progressoLote.concluido ? "done" : ""}`} style={{ width: `${percentualProgresso}%` }} />
-                                        </div>
-                                        <span>{progressoLote.concluido ? `Todos os ${progressoLote.total} dia(s) pendente(s) foram salvos no SIAP.` : "Não feche esta janela nem clique fora até finalizar."}</span>
-                                    </div>
-                                ) : (
-                                    <div className="hint-auto">
-                                        <span>
-                                            <strong>Modo Sequencial ativado:</strong> Vai lançar e salvar <strong>{diasPendentes.length} dia(s) com aula pendente(s)</strong>
-                                            {diasJaLancadosSIAP.length > 0 || diasSemAulaSIAP.length > 0 ? ` (pulando ${diasJaLancadosSIAP.length} já lançado(s) e ${diasSemAulaSIAP.length} sem aula nesta matéria).` : "."}
-                                        </span>
-                                    </div>
-                                )}
-
-                                <div className="row">
-                                    <span style={{ fontSize: 11.5 }}>Espera entre dias (seg):</span>
-                                    <input type="number" min={1} max={15} value={delaySegundos} onChange={(e) => setDelaySegundos(Number(e.target.value))} disabled={executando} style={{ width: 60 }} />
-                                </div>
-                            </>
-                        )}
-
-                        <button className="btn-primary" disabled={bloquearBotaoExecutar} onClick={executar}>
-                            <Play size={15} />
-                            {executando ? (progressoLote ? `Lançando (${progressoLote.atual}/${progressoLote.total})...` : "Preenchendo no SIAP...") : !podeOperar ? "Abra a Frequência no SIAP" : modoSequencial ? (diasPendentes.length === 0 ? "Nenhum dia pendente com aula!" : `Lançar e Salvar Pendentes (${diasPendentes.length})`) : !diaIndividualNaPlanilha ? "Dia não está na planilha" : diaIndividualSemAula ? "Dia sem aula nesta matéria" : autoSave ? `Preencher e Salvar (${dataAlvo})` : `Preencher Dia (${dataAlvo})`}
-                        </button>
-                    </div>
-                </>
-            )}
-
-            {aba === "TURMAS_SIAP" && (
-                <div className="card">
-                    <div className="card-title">
-                        <span>Turmas no SIAP</span>
-                        <button className="btn-outline" onClick={() => sincronizarTudo(false)}>
-                            Reler Tela
-                        </button>
-                    </div>
-
-                    {!contexto || contexto.turmasDisponiveisNoSIAP.length === 0 ? (
-                        <p style={{ fontSize: 11.5, color: "#64748b", margin: 0 }}>
-                            Nenhuma turma detectada. Abra a lista de diários ou a chamada no SIAP e clique em <strong>Reler Tela</strong>.
-                        </p>
-                    ) : (
-                        contexto.turmasDisponiveisNoSIAP.map((t) => {
-                            const naPlanilha = resumoPlanilha.find((p) => normalizarTurma(p.turma) === normalizarTurma(t.nome));
-                            return (
-                                <div key={t.id} className={`turma-item ${t.ativa ? "ativa" : ""}`}>
-                                    <div className="turma-header">
-                                        <strong>{t.nome}</strong>
-                                        {naPlanilha ? <span className="pill-ok">{naPlanilha.dias.length} dia(s)</span> : <span className="pill-miss">Sem planilha</span>}
-                                    </div>
-                                    <div className="row" style={{ padding: 0 }}>
-                                        <span style={{ fontSize: 10.5, color: "#64748b" }}>{t.ativa ? "Aberta agora no SIAP" : "Disponível para abrir"}</span>
-                                        {!t.ativa && (
-                                            <button className="btn-outline" onClick={() => trocarTurmaNoSIAP(t.id)}>
-                                                Selecionar
-                                            </button>
-                                        )}
-                                    </div>
-                                </div>
-                            );
-                        })
-                    )}
-                </div>
-            )}
-
-            {aba === "PLANILHA" && (
-                <div className="card">
-                    <div className="card-title">
-                        <span>Turmas e Dias na Planilha</span>
-                        <button className="btn-outline" onClick={() => carregarResumoPlanilha(true)} disabled={carregandoPlanilha}>
-                            {carregandoPlanilha ? "Lendo..." : "Atualizar"}
-                        </button>
-                    </div>
-
-                    {resumoPlanilha.length === 0 ? (
-                        <p style={{ fontSize: 11.5, color: "#64748b", margin: 0 }}>Nenhuma turma encontrada na planilha ainda.</p>
-                    ) : (
-                        resumoPlanilha.map((item) => {
-                            const mesmaTurmaAberta = contexto && normalizarTurma(contexto.turma) === normalizarTurma(item.turma);
-                            return (
-                                <div key={item.turma} className={`turma-item ${mesmaTurmaAberta ? "ativa" : ""}`}>
-                                    <div className="turma-header">
-                                        <strong>{item.turma}</strong>
-                                        <span style={{ fontSize: 10.5, color: "#64748b" }}>{item.totalAlunos} estudantes</span>
-                                    </div>
-                                    {item.dias.length === 0 ? (
-                                        <span style={{ fontSize: 10.5, color: "#94a3b8" }}>Nenhuma data registrada</span>
-                                    ) : (
-                                        <div className="dias-grid">
-                                            {item.dias.map((dia) => (
-                                                <button key={dia} className="dia-chip" title="Clique para conferir quem faltou neste dia" onClick={() => abrirNaAbaPresencas(item.turma, dia)}>
-                                                    {dia}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        })
-                    )}
-                </div>
-            )}
-
-            {aba === "PRESENCAS" && (
-                <div className="card">
-                    <div className="card-title">
-                        <span>Conferir Chamada</span>
-                        <button className="btn-sim" onClick={alternarModoSimulado}>
-                            <FlaskConical size={11} /> {modoSimulado ? "Sair Simulação" : "Simular"}
-                        </button>
-                    </div>
-
-                    {resumoPlanilha.length === 0 ? (
-                        <p style={{ fontSize: 11.5, color: "#64748b", margin: 0 }}>
-                            Nenhuma turma carregada. Clique em <strong>Simular</strong> acima para testar com uma turma fictícia.
-                        </p>
-                    ) : (
-                        <>
-                            <div className="grid-2">
-                                <div>
-                                    <label className="label" style={{ marginBottom: 3 }}>
-                                        Turma:
-                                    </label>
-                                    <select
-                                        value={turmaPresencaSel}
-                                        onChange={(e) => {
-                                            const novaTurma = e.target.value;
-                                            const obj = resumoPlanilha.find((t) => t.turma === novaTurma);
-                                            const primeiroDia = obj?.dias[obj.dias.length - 1] || "";
-                                            carregarChamada(novaTurma, primeiroDia, false);
-                                        }}
-                                    >
-                                        {resumoPlanilha.map((t) => (
-                                            <option key={t.turma} value={t.turma}>
-                                                {t.turma}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-
-                                <div>
-                                    <label className="label" style={{ marginBottom: 3 }}>
-                                        Data:
-                                    </label>
-                                    <select value={diaPresencaSel} onChange={(e) => carregarChamada(turmaPresencaSel, e.target.value, false)} disabled={diasDaTurmaSel.length === 0}>
-                                        {diasDaTurmaSel.map((d) => (
-                                            <option key={d} value={d}>
-                                                {d}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                            </div>
-
-                            {carregandoLote && <p style={{ fontSize: 11.5, color: "#475569", textAlign: "center", margin: "10px 0" }}>Carregando lista...</p>}
-
-                            {!carregandoLote && loteVisualizado && (
-                                <>
-                                    <div className="preview-stats">
-                                        <div style={{ display: "flex", gap: 4 }}>
-                                            <span className="stat-p">P: {totalPresentes}</span>
-                                            <span className="stat-f">F: {totalFaltas}</span>
-                                        </div>
-                                        <button className="btn-outline" onClick={() => aplicarDiaNoLancamento(loteVisualizado.turmaId, loteVisualizado.data)}>
-                                            Lançar dia
-                                        </button>
-                                    </div>
-
-                                    <div className="chamada-list">
-                                        {loteVisualizado.alunos.length === 0 ? (
-                                            <div style={{ padding: 10, fontSize: 11, color: "#64748b" }}>Nenhum estudante encontrado nesta data.</div>
-                                        ) : (
-                                            loteVisualizado.alunos.map((aluno) => (
-                                                <div key={`${aluno.ordem}-${aluno.nome}`} className={`chamada-row ${aluno.status === "FALTA" ? "falta" : ""}`}>
-                                                    <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                                                        <strong>{String(aluno.ordem).padStart(2, "0")}.</strong> {aluno.nome}
-                                                    </span>
-                                                    <span className={aluno.status === "FALTA" ? "status-f" : "status-p"}>{aluno.status === "FALTA" ? "FALTA" : "PRESENTE"}</span>
-                                                </div>
-                                            ))
-                                        )}
-                                    </div>
-                                </>
-                            )}
-                        </>
-                    )}
-                </div>
-            )}
-
-            <div className="card log-box">
-                <div className="log-head">
+            <LogCard>
+                <LogHead>
                     <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
                         <CheckCircle2 size={13} /> Histórico
                     </span>
@@ -1000,17 +773,15 @@ function App() {
                             Limpar
                         </button>
                     )}
-                </div>
-                <div className="log-list">
+                </LogHead>
+                <LogList>
                     {logs.length === 0 && <span style={{ color: "#64748b" }}>Nenhuma ação executada ainda.</span>}
                     {logs.map((l, i) => (
-                        <div key={i} className="log-item">
-                            {l}
-                        </div>
+                        <LogItem key={i}>{l}</LogItem>
                     ))}
-                </div>
-            </div>
-        </div>
+                </LogList>
+            </LogCard>
+        </Container>
     );
 }
 
