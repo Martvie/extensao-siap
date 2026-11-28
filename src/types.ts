@@ -39,6 +39,36 @@ export interface MensagemExtensao {
     payload?: any;
 }
 
+export interface EventoTelemetriaSIAP {
+    id: number;
+    timestamp: string;
+    deltaMs: number;
+    duracaoMs?: number;
+    tipo: "INICIO_GRAVACAO" | "CLICK" | "CHANGE" | "INPUT" | "SUBMIT" | "FETCH" | "XHR" | "POSTBACK_ASPNET" | "DOM_MUTATION" | "NAVEGACAO" | "SNAPSHOT_HTML" | "FIM_GRAVACAO";
+    alvo?: string;
+    detalhes: Record<string, any>;
+}
+
+export interface SnapshotHtmlTelemetria {
+    id: string;
+    timestamp: string;
+    motivo: string;
+    url: string;
+    titulo: string;
+    html: string;
+}
+
+export interface SessaoTelemetriaSIAP {
+    ativa: boolean;
+    iniciadaEm: string;
+    finalizadaEm?: string;
+    duracaoTotalMs?: number;
+    urlInicial: string;
+    tituloInicial: string;
+    eventos: EventoTelemetriaSIAP[];
+    snapshotsHtml: SnapshotHtmlTelemetria[];
+}
+
 export function normalizarTexto(texto: string): string {
     return String(texto || "")
         .normalize("NFD")

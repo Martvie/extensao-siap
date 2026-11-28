@@ -1,8 +1,9 @@
-import { CheckCircle2, ClipboardList, Database, Download, FlaskConical, GraduationCap, RefreshCw, Settings, Sparkles } from "lucide-react";
+import { Bug, CheckCircle2, ClipboardList, Database, Download, FlaskConical, GraduationCap, RefreshCw, Settings, Sparkles } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import styled from "styled-components";
 import { ConferirChamadaPage } from "./pages/ConferirChamadaPage";
+import { DebugTelemetriaPage } from "./pages/DebugTelemetriaPage";
 import { LancarPresencasPage, ProgressoLote } from "./pages/LancarPresencasPage";
 import { PlanilhaPage } from "./pages/PlanilhaPage";
 import { TurmasSiapPage } from "./pages/TurmasSiapPage";
@@ -11,7 +12,7 @@ import { ButtonOutline, Card, GlobalStyle, Label } from "./styles/GlobalStyles";
 import { ContextoPaginaSIAP, LoteFrequenciaDia, normalizarTurma, TurmaPlanilhaResumo, validarDataNaoFutura } from "./types";
 import { InfoAtualizacao, verificarAtualizacaoGitHub } from "./update-checker";
 
-type AbaAtiva = "LANCAR" | "TURMAS_SIAP" | "PLANILHA" | "PRESENCAS";
+type AbaAtiva = "LANCAR" | "TURMAS_SIAP" | "PLANILHA" | "PRESENCAS" | "DEBUG";
 
 interface StatusCalendarioSIAP {
     diasComAulaNoMes: string[];
@@ -57,9 +58,9 @@ const HeaderActions = styled.div`
     flex-shrink: 0;
 `;
 
-const ButtonIcon = styled.button`
-    background: #1e293b;
-    border: 1px solid #334155;
+const ButtonIcon = styled.button<{ $active?: boolean }>`
+    background: ${(props) => (props.$active ? "#7f1d1d" : "#1e293b")};
+    border: 1px solid ${(props) => (props.$active ? "#ef4444" : "#334155")};
     color: #e2e8f0;
     padding: 5px;
     border-radius: 6px;
@@ -69,7 +70,7 @@ const ButtonIcon = styled.button`
     justify-content: center;
 
     &:hover {
-        background: #334155;
+        background: ${(props) => (props.$active ? "#991b1b" : "#334155")};
     }
 `;
 
@@ -695,6 +696,9 @@ function App() {
                     {modoSimulado ? <HeaderBadge $variant="sim">● Modo Simulação</HeaderBadge> : conectada ? <HeaderBadge $variant="ok">● Planilha Conectada</HeaderBadge> : <HeaderBadge $variant="warn">● Configure a Planilha</HeaderBadge>}
                 </div>
                 <HeaderActions>
+                    <ButtonIcon title="Diagnóstico / Capturar Eventos e HTML do SIAP" $active={aba === "DEBUG"} onClick={() => setAba(aba === "DEBUG" ? "LANCAR" : "DEBUG")}>
+                        <Bug size={15} color={aba === "DEBUG" ? "#fca5a5" : "#94a3b8"} />
+                    </ButtonIcon>
                     <ButtonIcon title={modoSimulado ? "Sair da Simulação" : "Testar com Dados Simulados"} onClick={alternarModoSimulado}>
                         <FlaskConical size={15} color={modoSimulado ? "#c084fc" : "#e2e8f0"} />
                     </ButtonIcon>
@@ -740,20 +744,24 @@ function App() {
                 </Card>
             )}
 
-            <TabsNav>
-                <TabButton $active={aba === "LANCAR"} onClick={() => setAba("LANCAR")}>
-                    <Sparkles size={13} /> Lançar Presenças
-                </TabButton>
-                <TabButton $active={aba === "TURMAS_SIAP"} onClick={() => setAba("TURMAS_SIAP")}>
-                    <GraduationCap size={13} /> Turmas (SIAP)
-                </TabButton>
-                <TabButton $active={aba === "PLANILHA"} onClick={() => setAba("PLANILHA")}>
-                    <Database size={13} /> Planilha ({resumoPlanilha.length})
-                </TabButton>
-                <TabButton $active={aba === "PRESENCAS"} onClick={() => setAba("PRESENCAS")}>
-                    <ClipboardList size={13} /> Conferir Chamada
-                </TabButton>
-            </TabsNav>
+            {aba !== "DEBUG" && (
+                <TabsNav>
+                    <TabButton $active={aba === "LANCAR"} onClick={() => setAba("LANCAR")}>
+                        <Sparkles size={13} /> Lançar Presenças
+                    </TabButton>
+                    <TabButton $active={aba === "TURMAS_SIAP"} onClick={() => setAba("TURMAS_SIAP")}>
+                        <GraduationCap size={13} /> Turmas (SIAP)
+                    </TabButton>
+                    <TabButton $active={aba === "PLANILHA"} onClick={() => setAba("PLANILHA")}>
+                        <Database size={13} /> Planilha ({resumoPlanilha.length})
+                    </TabButton>
+                    <TabButton $active={aba === "PRESENCAS"} onClick={() => setAba("PRESENCAS")}>
+                        <ClipboardList size={13} /> Conferir Chamada
+                    </TabButton>
+                </TabsNav>
+            )}
+
+            {aba === "DEBUG" && <DebugTelemetriaPage onVoltar={() => setAba("LANCAR")} onLog={addLog} />}
 
             {aba === "LANCAR" && <LancarPresencasPage contexto={contexto} modoSimulado={modoSimulado} diasDisponiveis={diasDisponiveis} diasPendentes={diasPendentes} diasJaLancadosSIAP={diasJaLancadosSIAP} diasSemAulaSIAP={diasSemAulaSIAP} dataAlvo={dataAlvo} setDataAlvo={setDataAlvo} autoSave={autoSave} setAutoSave={setAutoSave} modoSequencial={modoSequencial} selecionarModo={selecionarModo} delaySegundos={delaySegundos} setDelaySegundos={setDelaySegundos} executando={executando} progressoLote={progressoLote} executar={executar} />}
 

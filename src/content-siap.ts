@@ -1,4 +1,4 @@
-import { AlunoFrequencia, ContextoPaginaSIAP, MensagemExtensao, normalizarTexto, TurmaSIAPItem, validarDataNaoFutura } from "./types";
+import { AlunoFrequencia, ContextoPaginaSIAP, EventoTelemetriaSIAP, MensagemExtensao, normalizarTexto, SessaoTelemetriaSIAP, SnapshotHtmlTelemetria, TurmaSIAPItem, validarDataNaoFutura } from "./types";
 
 function getInputVal(seletor: string): string {
     const el = document.querySelector<HTMLInputElement>(seletor);
@@ -279,11 +279,6 @@ function isCelulaEditavel(celula: HTMLElement): boolean {
     return !bloqueado && codigoSituacao === "N" && !situacao.includes("transfer") && !situacao.includes("remov") && !situacao.includes("desist");
 }
 
-/**
- * Clica na célula do SIAP e aguarda o callback `renderizaItem()` do AJAX `WMAlteraAusencia`
- * atualizar efetivamente o DOM (`data-ausente` e `textContent`).
- * Não usa tempo fixo cego: resolve imediatamente assim que o servidor responder.
- */
 function clicarEAguardarRespostaSIAP(celula: HTMLElement, estadoEsperado: "FALTA" | "PRESENTE", nomeAluno: string, numeroAula: string, timeoutMs = 5000): Promise<void> {
     if (lerEstadoCelulaSIAP(celula) === estadoEsperado) {
         return Promise.resolve();
@@ -321,7 +316,6 @@ function clicarEAguardarRespostaSIAP(celula: HTMLElement, estadoEsperado: "FALTA
             reject(new Error(`Timeout (${timeoutMs}ms): o servidor do SIAP não confirmou a alteração de ${nomeAluno} (Aula ${numeroAula}) para ${estadoEsperado}.`));
         }, timeoutMs);
 
-        // Dispara o clique após o MutationObserver já estar escutando a célula
         celula.click();
     });
 }
@@ -427,14 +421,11 @@ async function preencherFrequenciaNoDOM(alunosPlanilha: AlunoFrequencia[], dataA
         }
     }
 
-    // Executa estritamente em fila sequencial: cada clique espera o AJAX `WMAlteraAusencia`
-    // do SIAP responder e renderizar o novo estado no DOM antes de iniciar o próximo clique.
     const divergenciasIniciais = auditarChamadaNoDOM(containersFrequencia, gabarito);
     for (const div of divergenciasIniciais) {
         await clicarEAguardarRespostaSIAP(div.celula, div.esperado, div.nome, div.aula);
     }
 
-    // Auditoria final pós-sincronização antes de liberar o botão Salvar
     const divergenciasFinais = auditarChamadaNoDOM(containersFrequencia, gabarito);
     if (divergenciasFinais.length > 0) {
         const resumoErros = divergenciasFinais
@@ -460,6 +451,342 @@ function dispararSalvarNoSIAP(): void {
         btnSalvar.click();
     }, 100);
 }
+
+// ============================================================================
+// MOTOR DE TELEMETRIA / DIAGNÓSTICO DE CAPTURA (DOM + REDE + SNAPSHOTS HTML)
+// ============================================================================
+
+const STORAGE_TELEMETRIA_KEY = "siap_telemetria_sessao_v1";
+
+let telemetriaAtiva = false;
+let telemetriaInicioPerf = 0;
+let ultimoEventoPerf = 0;
+let seqEventoId = 0;
+let sessaoTelemetria: SessaoTelemetriaSIAP | null = null;
+let domObserverTelemetria: MutationObserver | null = null;
+let timerPersistTelemetria: number | null = null;
+let timerSnapshotPosMutacao: number | null = null;
+
+function gerarSeletorElemento(el: Element | null): string {
+    if (!el) return "(desconhecido)";
+    const tag = el.tagName.toLowerCase();
+    const id = el.id ? `#${el.id}` : "";
+    const name = el.getAttribute("name") ? `[name="${el.getAttribute("name")}"]` : "";
+    const cls = typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\s+/).slice(0, 3).join(".") : "";
+    return `${tag}${id}${name}${cls}`;
+}
+
+function extrairAtributosElemento(el: Element | null): Record<string, string> {
+    const attrs: Record<string, string> = {};
+    if (!el) return attrs;
+    for (let i = 0; i < el.attributes.length; i++) {
+        const attr = el.attributes[i];
+        attrs[attr.name] = attr.value.slice(0, 500);
+    }
+    return attrs;
+}
+
+function persistirTelemetriaDebounced() {
+    if (!sessaoTelemetria) return;
+    if (timerPersistTelemetria !== null) return;
+    timerPersistTelemetria = window.setTimeout(() => {
+        timerPersistTelemetria = null;
+        if (!sessaoTelemetria) return;
+        chrome.storage.local.set({ [STORAGE_TELEMETRIA_KEY]: sessaoTelemetria }).catch(() => {});
+    }, 450);
+}
+
+function persistirTelemetriaImediato(): Promise<void> {
+    if (!sessaoTelemetria) return Promise.resolve();
+    if (timerPersistTelemetria !== null) {
+        window.clearTimeout(timerPersistTelemetria);
+        timerPersistTelemetria = null;
+    }
+    return chrome.storage.local.set({ [STORAGE_TELEMETRIA_KEY]: sessaoTelemetria }).catch(() => {});
+}
+
+function capturarSnapshotHtml(motivo: string): SnapshotHtmlTelemetria | null {
+    if (!sessaoTelemetria) return null;
+    const htmlCompleto = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+    const snap: SnapshotHtmlTelemetria = {
+        id: `snap_${sessaoTelemetria.snapshotsHtml.length + 1}_${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        motivo,
+        url: window.location.href,
+        titulo: document.title,
+        html: htmlCompleto,
+    };
+    sessaoTelemetria.snapshotsHtml.push(snap);
+    registrarEventoTelemetria("SNAPSHOT_HTML", "document", {
+        snapshotId: snap.id,
+        motivo,
+        url: snap.url,
+        tamanhoBytes: htmlCompleto.length,
+    });
+    return snap;
+}
+
+function registrarEventoTelemetria(tipo: EventoTelemetriaSIAP["tipo"], alvo: string | undefined, detalhes: Record<string, any>, duracaoMs?: number) {
+    if (!telemetriaAtiva || !sessaoTelemetria) return;
+    const agoraPerf = performance.now();
+    const deltaMs = Math.round(agoraPerf - ultimoEventoPerf);
+    ultimoEventoPerf = agoraPerf;
+    seqEventoId += 1;
+
+    sessaoTelemetria.eventos.push({
+        id: seqEventoId,
+        timestamp: new Date().toISOString(),
+        deltaMs,
+        duracaoMs,
+        tipo,
+        alvo,
+        detalhes,
+    });
+
+    persistirTelemetriaDebounced();
+}
+
+const onTelemetriaClick = (e: MouseEvent) => {
+    if (!telemetriaAtiva) return;
+    const target = e.target as HTMLElement | null;
+    const clicavel = target?.closest("button, a, input, select, td, tr, label, [onclick], [data-matricula], [data-canonica]") || target;
+    registrarEventoTelemetria("CLICK", gerarSeletorElemento(clicavel), {
+        tagName: clicavel?.tagName || "",
+        texto: (clicavel?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200),
+        atributos: extrairAtributosElemento(clicavel),
+        x: e.clientX,
+        y: e.clientY,
+    });
+};
+
+const onTelemetriaChange = (e: Event) => {
+    if (!telemetriaAtiva) return;
+    const target = e.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
+    if (!target) return;
+    const isSelect = target.tagName === "SELECT";
+    const textoOpcao = isSelect ? (target as HTMLSelectElement).selectedOptions?.[0]?.text || "" : "";
+    registrarEventoTelemetria("CHANGE", gerarSeletorElemento(target), {
+        type: (target as HTMLInputElement).type || target.tagName.toLowerCase(),
+        value: target.type === "password" ? "***" : target.value,
+        checked: (target as HTMLInputElement).checked,
+        textoOpcaoSelecionada: textoOpcao,
+        atributos: extrairAtributosElemento(target),
+    });
+};
+
+const onTelemetriaInput = (e: Event) => {
+    if (!telemetriaAtiva) return;
+    const target = e.target as HTMLInputElement | HTMLTextAreaElement | null;
+    if (!target) return;
+    registrarEventoTelemetria("INPUT", gerarSeletorElemento(target), {
+        type: target.type || target.tagName.toLowerCase(),
+        value: target.type === "password" ? "***" : target.value,
+        atributos: extrairAtributosElemento(target),
+    });
+};
+
+const onTelemetriaSubmit = (e: SubmitEvent) => {
+    if (!telemetriaAtiva) return;
+    const form = e.target as HTMLFormElement | null;
+    const dadosForm: Record<string, string> = {};
+    if (form) {
+        const fd = new FormData(form);
+        fd.forEach((val, key) => {
+            if (/viewstate|eventvalidation/i.test(key)) {
+                dadosForm[key] = `[oculto: ${String(val).length} chars]`;
+            } else {
+                dadosForm[key] = String(val).slice(0, 300);
+            }
+        });
+    }
+    registrarEventoTelemetria("SUBMIT", gerarSeletorElemento(form), {
+        action: form?.action || "",
+        method: form?.method || "",
+        campos: dadosForm,
+    });
+    capturarSnapshotHtml("Antes de Submit de Formulário");
+};
+
+const onTelemetriaPageHide = () => {
+    if (!telemetriaAtiva || !sessaoTelemetria) return;
+    registrarEventoTelemetria("NAVEGACAO", window.location.href, {
+        evento: "pagehide / unload (possível postback completo ou troca de tela)",
+    });
+    capturarSnapshotHtml("Saída/Recarregamento de Página (pagehide)");
+    persistirTelemetriaImediato();
+};
+
+const onTelemetriaWindowMessage = (event: MessageEvent) => {
+    if (!telemetriaAtiva) return;
+    if (event.source !== window || event.data?.origem !== "SIAP_TELEMETRIA_MAIN") return;
+    const { tipo, detalhes } = event.data;
+    if (tipo === "FETCH" || tipo === "XHR") {
+        registrarEventoTelemetria(tipo, detalhes?.url || "", detalhes, detalhes?.duracaoMs);
+    } else if (tipo === "POSTBACK_ASPNET") {
+        registrarEventoTelemetria("POSTBACK_ASPNET", detalhes?.eventTarget || "", detalhes);
+    }
+};
+
+function instalarListenersTelemetria() {
+    document.addEventListener("click", onTelemetriaClick, true);
+    document.addEventListener("change", onTelemetriaChange, true);
+    document.addEventListener("input", onTelemetriaInput, true);
+    document.addEventListener("submit", onTelemetriaSubmit, true);
+    window.addEventListener("pagehide", onTelemetriaPageHide, true);
+    window.addEventListener("message", onTelemetriaWindowMessage);
+
+    domObserverTelemetria = new MutationObserver((mutations) => {
+        if (!telemetriaAtiva) return;
+        const resumoMutacoes: any[] = [];
+        let temMudancaEstruturalRelevante = false;
+
+        for (const m of mutations) {
+            const alvo = m.target instanceof Element ? m.target : m.target.parentElement;
+            if (!alvo) continue;
+            // Ignora alterações triviais de tooltip/cursor
+            const seletor = gerarSeletorElemento(alvo);
+            if (m.type === "childList" && (m.addedNodes.length > 0 || m.removedNodes.length > 0)) {
+                temMudancaEstruturalRelevante = true;
+                const htmlAdicionado = Array.from(m.addedNodes)
+                    .filter((n): n is Element => n.nodeType === Node.ELEMENT_NODE)
+                    .map((el) => el.outerHTML.slice(0, 1500))
+                    .join("\n");
+
+                resumoMutacoes.push({
+                    tipo: "childList",
+                    alvo: seletor,
+                    adicionados: m.addedNodes.length,
+                    removidos: m.removedNodes.length,
+                    previewHtmlAdicionado: htmlAdicionado || undefined,
+                });
+            } else if (m.type === "attributes") {
+                resumoMutacoes.push({
+                    tipo: "attribute",
+                    alvo: seletor,
+                    atributo: m.attributeName,
+                    novoValor: m.attributeName ? alvo.getAttribute(m.attributeName) : null,
+                });
+            }
+        }
+
+        if (resumoMutacoes.length > 0) {
+            registrarEventoTelemetria("DOM_MUTATION", resumoMutacoes[0].alvo, {
+                totalMutacoes: mutations.length,
+                amostra: resumoMutacoes.slice(0, 15),
+            });
+        }
+
+        if (temMudancaEstruturalRelevante) {
+            if (timerSnapshotPosMutacao !== null) {
+                window.clearTimeout(timerSnapshotPosMutacao);
+            }
+            timerSnapshotPosMutacao = window.setTimeout(() => {
+                timerSnapshotPosMutacao = null;
+                if (telemetriaAtiva) {
+                    capturarSnapshotHtml("Atualização dinâmica do DOM (AJAX / UpdatePanel)");
+                }
+            }, 900);
+        }
+    });
+
+    domObserverTelemetria.observe(document.body || document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["class", "style", "value", "checked", "disabled", "data-ausente", "data-executado", "data-data", "data-canonica"],
+    });
+}
+
+function removerListenersTelemetria() {
+    document.removeEventListener("click", onTelemetriaClick, true);
+    document.removeEventListener("change", onTelemetriaChange, true);
+    document.removeEventListener("input", onTelemetriaInput, true);
+    document.removeEventListener("submit", onTelemetriaSubmit, true);
+    window.removeEventListener("pagehide", onTelemetriaPageHide, true);
+    window.removeEventListener("message", onTelemetriaWindowMessage);
+
+    if (domObserverTelemetria) {
+        domObserverTelemetria.disconnect();
+        domObserverTelemetria = null;
+    }
+    if (timerSnapshotPosMutacao !== null) {
+        window.clearTimeout(timerSnapshotPosMutacao);
+        timerSnapshotPosMutacao = null;
+    }
+}
+
+async function iniciarTelemetria(): Promise<SessaoTelemetriaSIAP> {
+    telemetriaAtiva = true;
+    telemetriaInicioPerf = performance.now();
+    ultimoEventoPerf = telemetriaInicioPerf;
+    seqEventoId = 0;
+
+    sessaoTelemetria = {
+        ativa: true,
+        iniciadaEm: new Date().toISOString(),
+        urlInicial: window.location.href,
+        tituloInicial: document.title,
+        eventos: [],
+        snapshotsHtml: [],
+    };
+
+    instalarListenersTelemetria();
+    registrarEventoTelemetria("INICIO_GRAVACAO", window.location.href, {
+        titulo: document.title,
+        userAgent: navigator.userAgent,
+    });
+    capturarSnapshotHtml("Estado Inicial ao Clicar em Gravar");
+    await persistirTelemetriaImediato();
+    return sessaoTelemetria;
+}
+
+async function pararTelemetria(): Promise<SessaoTelemetriaSIAP | null> {
+    if (!sessaoTelemetria) {
+        const stored = await chrome.storage.local.get(STORAGE_TELEMETRIA_KEY);
+        sessaoTelemetria = (stored[STORAGE_TELEMETRIA_KEY] as SessaoTelemetriaSIAP) || null;
+    }
+    if (!sessaoTelemetria) return null;
+
+    if (telemetriaAtiva) {
+        capturarSnapshotHtml("Estado Final ao Parar Gravação");
+        const duracaoTotalMs = Math.round(performance.now() - telemetriaInicioPerf);
+        registrarEventoTelemetria("FIM_GRAVACAO", window.location.href, {
+            duracaoTotalMs,
+            totalEventos: sessaoTelemetria.eventos.length + 1,
+            totalSnapshots: sessaoTelemetria.snapshotsHtml.length,
+        });
+        sessaoTelemetria.ativa = false;
+        sessaoTelemetria.finalizadaEm = new Date().toISOString();
+        sessaoTelemetria.duracaoTotalMs = duracaoTotalMs;
+    }
+
+    telemetriaAtiva = false;
+    removerListenersTelemetria();
+    await persistirTelemetriaImediato();
+    return sessaoTelemetria;
+}
+
+// Retoma gravação automaticamente se a página recarregou (postback completo do ASP.NET) durante uma sessão ativa
+chrome.storage.local
+    .get(STORAGE_TELEMETRIA_KEY)
+    .then((stored) => {
+        const salva = stored[STORAGE_TELEMETRIA_KEY] as SessaoTelemetriaSIAP | undefined;
+        if (salva?.ativa) {
+            sessaoTelemetria = salva;
+            telemetriaAtiva = true;
+            telemetriaInicioPerf = performance.now();
+            ultimoEventoPerf = telemetriaInicioPerf;
+            seqEventoId = salva.eventos.length;
+            instalarListenersTelemetria();
+            registrarEventoTelemetria("NAVEGACAO", window.location.href, {
+                evento: "Página carregada após postback/navegação durante gravação ativa",
+                titulo: document.title,
+            });
+            capturarSnapshotHtml("Após Postback / Carregamento de Nova Tela");
+            persistirTelemetriaDebounced();
+        }
+    })
+    .catch(() => {});
 
 chrome.runtime.onMessage.addListener((msg: MensagemExtensao | { acao: "INSPECIONAR_CALENDARIO_SIAP"; payload: { datas: string[] } }, _sender, sendResponse) => {
     try {
@@ -497,6 +824,32 @@ chrome.runtime.onMessage.addListener((msg: MensagemExtensao | { acao: "INSPECION
             dispararSalvarNoSIAP();
             sendResponse({ ok: true });
             return;
+        }
+
+        if (msg.acao === "TELEMETRIA_INICIAR") {
+            iniciarTelemetria()
+                .then((sessao) => sendResponse({ ok: true, dados: sessao }))
+                .catch((err: any) => sendResponse({ ok: false, erro: err?.message || "Erro ao iniciar telemetria." }));
+            return true;
+        }
+
+        if (msg.acao === "TELEMETRIA_PARAR") {
+            pararTelemetria()
+                .then((sessao) => sendResponse({ ok: true, dados: sessao }))
+                .catch((err: any) => sendResponse({ ok: false, erro: err?.message || "Erro ao parar telemetria." }));
+            return true;
+        }
+
+        if (msg.acao === "TELEMETRIA_STATUS") {
+            if (sessaoTelemetria) {
+                sendResponse({ ok: true, dados: sessaoTelemetria });
+                return;
+            }
+            chrome.storage.local
+                .get(STORAGE_TELEMETRIA_KEY)
+                .then((stored) => sendResponse({ ok: true, dados: stored[STORAGE_TELEMETRIA_KEY] || null }))
+                .catch(() => sendResponse({ ok: true, dados: null }));
+            return true;
         }
     } catch (err: any) {
         sendResponse({ ok: false, erro: err?.message || "Erro no script do SIAP." });
