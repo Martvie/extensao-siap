@@ -7,6 +7,10 @@ on:
                 description: "Sufixo opcional caso lance mais de uma versão no mesmo dia (ex: 1 -> 2026.11.27.1)"
                 required: false
                 default: ""
+            notas_release:
+                description: "Novidades / Changelog desta versão (aparece na página da Release)"
+                required: false
+                default: ""
 
 permissions:
     contents: write
@@ -101,16 +105,34 @@ jobs:
                   makensis build-win/installer.nsi
                   mv build-win/siap-frequencia-win.exe "siap-frequencia-windows-${{ steps.versao.outputs.version }}.exe"
 
+            - name: Montar descrição da Release
+              id: release_notes
+              env:
+                  NOTAS_INPUT: ${{ github.event.inputs.notas_release }}
+                  VERSAO_ATUAL: ${{ steps.versao.outputs.version }}
+              run: |
+                  {
+                    echo "body<<EOF"
+                    echo "### SIAP - Sincronizador de Frequência (${VERSAO_ATUAL})"
+                    if [ -n "$NOTAS_INPUT" ]; then
+                      echo ""
+                      echo "#### O que mudou nesta versão"
+                      echo "$NOTAS_INPUT"
+                    fi
+                    echo ""
+                    echo "#### Instalação e Atualização"
+                    echo "- **Windows:** Baixe \`siap-frequencia-windows-${VERSAO_ATUAL}.exe\` e dê duplo clique para instalar ou atualizar."
+                    echo "- **Linux:** Baixe \`siap-frequencia-linux-${VERSAO_ATUAL}.run\`, dê permissão de execução e execute (\`./siap-frequencia-linux-${VERSAO_ATUAL}.run\`)."
+                    echo "- Para remover, basta clicar em **Remover** dentro de \`chrome://extensions/\` (ou rodar o instalador com \`--desinstalar\`)."
+                    echo "EOF"
+                  } >> $GITHUB_OUTPUT
+
             - name: Publicar Release Oficial no GitHub
               uses: softprops/action-gh-release@v2
               with:
                   tag_name: ${{ steps.versao.outputs.version }}
                   name: "Versão ${{ steps.versao.outputs.version }}"
-                  body: |
-                      ### SIAP - Sincronizador de Frequência (${{ steps.versao.outputs.version }})
-                      - **Windows:** Baixe `siap-frequencia-windows-${{ steps.versao.outputs.version }}.exe` e dê duplo clique para instalar ou atualizar.
-                      - **Linux:** Baixe `siap-frequencia-linux-${{ steps.versao.outputs.version }}.run`, dê permissão de execução e execute (`./siap-frequencia-linux-${{ steps.versao.outputs.version }}.run`).
-                      - Para remover, basta clicar em **Remover** dentro de `chrome://extensions/` (ou rodar o instalador com `--desinstalar`).
+                  body: ${{ steps.release_notes.outputs.body }}
                   files: |
                       siap-frequencia-windows-${{ steps.versao.outputs.version }}.exe
                       siap-frequencia-linux-${{ steps.versao.outputs.version }}.run
