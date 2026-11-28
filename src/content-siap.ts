@@ -12,42 +12,77 @@ function formatarDataCalendarioSIAP(dataStr: string): string {
     return `${ano}/${mes}/${dia}`;
 }
 
-function isCelulaCalendarioLancada(td: HTMLElement): boolean {
-    const cls = (td.className || "").toLowerCase();
-    const title = (td.getAttribute("title") || td.getAttribute("data-original-title") || "").toLowerCase();
-    const attrLancado = (td.getAttribute("data-lancado") || td.getAttribute("data-frequencia") || "").toLowerCase();
+function converterCanonicaParaBR(canonica: string): string {
+    const partes = canonica.split("/").map(Number);
+    if (partes.length !== 3) return "";
+    const [ano, mes, dia] = partes;
+    return `${String(dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
+}
 
-    if (attrLancado === "true" || attrLancado === "1" || /lancad|frequencia-ok|com-aula|registrad|success|verde|concluid/.test(cls) || /frequ[eê]ncia\s+lan[cç]ada|chamada\s+realizada|j[aá]\s+lan[cç]ad/.test(title)) {
+function isCelulaCalendarioComAula(td: HTMLElement): boolean {
+    const lancFreq = (td.getAttribute("data-lancamento-frequencia") || "").toLowerCase();
+    return lancFreq === "true";
+}
+
+function isCelulaCalendarioLancada(td: HTMLElement): boolean {
+    const executado = (td.getAttribute("data-executado") || "").toLowerCase();
+    if (executado === "true" || executado === "1") {
         return true;
     }
 
-    // Verifica cor de fundo verde típica de dias lançados no calendário do SIAP
-    const bg = window.getComputedStyle(td).backgroundColor;
-    const matchRgb = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-    if (matchRgb) {
-        const r = Number(matchRgb[1]);
-        const g = Number(matchRgb[2]);
-        const b = Number(matchRgb[3]);
-        // Verde predominante (ex: rgb(40, 167, 69), rgb(25, 135, 84), rgb(76, 175, 80), rgb(212, 237, 218))
-        if (g > 110 && g - r >= 25 && g - b >= 20) {
-            return true;
-        }
+    const cls = (td.className || "").toLowerCase();
+    const title = (td.getAttribute("title") || td.getAttribute("data-original-title") || "").toLowerCase();
+    if (/lancad|frequencia-ok|registrad|success|concluid/.test(cls) || /frequ[eê]ncia\s+lan[cç]ada|chamada\s+realizada|j[aá]\s+lan[cç]ad/.test(title)) {
+        return true;
     }
 
     return false;
 }
 
-function verificarDiasJaLancadosNoCalendario(datasPlanilha: string[]): string[] {
-    const jaLancados: string[] = [];
+interface StatusCalendarioSIAP {
+    diasComAulaNoMes: string[];
+    diasJaLancados: string[];
+    diasSemAulaNaPlanilha: string[];
+}
+
+function inspecionarCalendarioSIAP(datasPlanilha: string[]): StatusCalendarioSIAP {
+    const diasComAulaNoMes: string[] = [];
+    const diasJaLancados: string[] = [];
+    const diasSemAulaNaPlanilha: string[] = [];
+
+    const celulasComAula = document.querySelectorAll<HTMLElement>('#cphFuncionalidade_cphCampos_CalendarioMensal td[data-lancamento-frequencia="True"]');
+    celulasComAula.forEach((td) => {
+        const canonica = td.getAttribute("data-canonica") || "";
+        const dataBR = converterCanonicaParaBR(canonica);
+        if (dataBR) {
+            diasComAulaNoMes.push(dataBR);
+        }
+    });
+
     for (const dataStr of datasPlanilha) {
         const canonica = formatarDataCalendarioSIAP(dataStr);
         if (!canonica) continue;
+
         const td = document.querySelector<HTMLElement>(`#cphFuncionalidade_cphCampos_CalendarioMensal td[data-canonica="${canonica}"]`);
-        if (td && isCelulaCalendarioLancada(td)) {
-            jaLancados.push(dataStr);
+        if (!td) {
+            continue;
+        }
+
+        if (!isCelulaCalendarioComAula(td)) {
+            diasSemAulaNaPlanilha.push(dataStr);
+            continue;
+        }
+
+        if (isCelulaCalendarioLancada(td)) {
+            diasJaLancados.push(dataStr);
         }
     }
-    return jaLancados;
+
+    return {
+        diasComAulaNoMes,
+        diasJaLancados,
+        diasSemAulaNaPlanilha,
+    };
 }
 
 function detectarTurmasNoSIAP(turmaAtual: string): TurmaSIAPItem[] {
@@ -138,6 +173,8 @@ function lerContextoSIAP(): ContextoPaginaSIAP {
     const composicaoInput = getInputVal("#cphFuncionalidade_cphCampos_txtComposicao");
     const disciplinaInput = getInputVal("#cphFuncionalidade_cphCampos_txtDisciplina");
     const dataInput = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada");
+    const mesCalendarioEl = document.querySelector<HTMLSelectElement>("#selectMesCalendarioMensal");
+    const mesCalendarioVisivel = (mesCalendarioEl?.value || "").trim();
 
     const alunosAtivos = extrairAlunosAtivosDOM();
     const containerControle = document.querySelector("#cphFuncionalidade_cphCampos_ControleFrequenciaAluno") || document.querySelector(".listaDeAlunos");
@@ -157,9 +194,9 @@ function lerContextoSIAP(): ContextoPaginaSIAP {
     const dataSelecionada = emTelaFrequencia ? dataInput : "";
     const turmasDisponiveisNoSIAP = detectarTurmasNoSIAP(turma);
 
-    const colunaEspecifica = dataSelecionada ? document.querySelector(`.listaDeFrequencias[data-data="${dataSelecionada}"]`) : null;
+    const colunasEspecificas = dataSelecionada ? document.querySelectorAll(`.listaDeFrequencias[data-data="${dataSelecionada}"]`) : [];
     const qualquerColuna = document.querySelector(".listaDeFrequencias");
-    const colunaFrequenciaPronta = Boolean(emTelaFrequencia && (colunaEspecifica || (qualquerColuna && !qualquerColuna.getAttribute("data-data"))));
+    const colunaFrequenciaPronta = Boolean(emTelaFrequencia && (colunasEspecificas.length > 0 || (qualquerColuna && !qualquerColuna.getAttribute("data-data"))));
 
     return {
         emTelaFrequencia,
@@ -167,7 +204,9 @@ function lerContextoSIAP(): ContextoPaginaSIAP {
         turmasDisponiveisNoSIAP,
         componenteCurricular: disciplinaInput || "Não identificado",
         dataSelecionada,
+        mesCalendarioVisivel,
         colunaFrequenciaPronta,
+        quantidadeAulasDia: colunasEspecificas.length || 1,
         dataFuturaBloqueada: dataSelecionada ? !validarDataNaoFutura(dataSelecionada) : false,
         alunosNaTela: emTelaFrequencia ? alunosAtivos.map((a) => a.nome) : [],
     };
@@ -188,9 +227,9 @@ function selecionarTurmaNoSIAP(turmaId: string): boolean {
 
 function dispararTrocaDataNoSIAP(dataAlvo: string): { jaEstavaNaData: boolean; clicou: boolean } {
     const dataAtual = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada");
-    const colunaAtual = document.querySelector(`.listaDeFrequencias[data-data="${dataAlvo}"]`);
+    const colunasAtuais = document.querySelectorAll(`.listaDeFrequencias[data-data="${dataAlvo}"]`);
 
-    if (dataAtual === dataAlvo && colunaAtual) {
+    if (dataAtual === dataAlvo && colunasAtuais.length > 0) {
         return { jaEstavaNaData: true, clicou: false };
     }
 
@@ -204,6 +243,11 @@ function dispararTrocaDataNoSIAP(dataAlvo: string): { jaEstavaNaData: boolean; c
         throw new Error(`Dia ${dataAlvo} não encontrado no calendário deste mês no SIAP. Mude o mês no calendário do SIAP e tente novamente.`);
     }
 
+    if (!isCelulaCalendarioComAula(celulaDia)) {
+        const motivo = celulaDia.getAttribute("original-title") || celulaDia.getAttribute("title") || "Sem aula desta disciplina neste dia";
+        throw new Error(`Dia ${dataAlvo} não possui aula habilitada para frequência (${motivo}).`);
+    }
+
     document.querySelectorAll(".listaDeFrequencias").forEach((el) => {
         el.setAttribute("data-obsoleta", "true");
     });
@@ -215,69 +259,196 @@ function dispararTrocaDataNoSIAP(dataAlvo: string): { jaEstavaNaData: boolean; c
     return { jaEstavaNaData: false, clicou: true };
 }
 
-async function preencherFrequenciaNoDOM(alunosPlanilha: AlunoFrequencia[], dataAlvo?: string): Promise<{ preenchidos: number; naoEncontrados: string[] }> {
+function lerEstadoCelulaSIAP(celula: HTMLElement): "FALTA" | "PRESENTE" | "OUTRO" {
+    const attr = (celula.getAttribute("data-ausente") || "").trim().toLowerCase();
+    const txt = (celula.textContent || "")
+        .replace(/\u00a0/g, " ")
+        .trim()
+        .toUpperCase();
+
+    if (attr === "true" && txt === "F") return "FALTA";
+    if (attr === "false" && (txt === "•" || txt === ".")) return "PRESENTE";
+
+    return "OUTRO";
+}
+
+function isCelulaEditavel(celula: HTMLElement): boolean {
+    const bloqueado = (celula.getAttribute("data-bloqueado") || "").toLowerCase() === "true";
+    const situacao = (celula.getAttribute("data-situacao") || "").toLowerCase();
+    const codigoSituacao = (celula.getAttribute("data-codigosituacao") || "").toUpperCase();
+    return !bloqueado && codigoSituacao === "N" && !situacao.includes("transfer") && !situacao.includes("remov") && !situacao.includes("desist");
+}
+
+/**
+ * Clica na célula do SIAP e aguarda o callback `renderizaItem()` do AJAX `WMAlteraAusencia`
+ * atualizar efetivamente o DOM (`data-ausente` e `textContent`).
+ * Não usa tempo fixo cego: resolve imediatamente assim que o servidor responder.
+ */
+function clicarEAguardarRespostaSIAP(celula: HTMLElement, estadoEsperado: "FALTA" | "PRESENTE", nomeAluno: string, numeroAula: string, timeoutMs = 5000): Promise<void> {
+    if (lerEstadoCelulaSIAP(celula) === estadoEsperado) {
+        return Promise.resolve();
+    }
+
+    return new Promise((resolve, reject) => {
+        let finalizado = false;
+
+        const concluir = () => {
+            if (finalizado) return;
+            finalizado = true;
+            observer.disconnect();
+            window.clearTimeout(timer);
+            resolve();
+        };
+
+        const observer = new MutationObserver(() => {
+            if (lerEstadoCelulaSIAP(celula) === estadoEsperado) {
+                concluir();
+            }
+        });
+
+        observer.observe(celula, {
+            attributes: true,
+            attributeFilter: ["data-ausente"],
+            childList: true,
+            characterData: true,
+            subtree: true,
+        });
+
+        const timer = window.setTimeout(() => {
+            if (finalizado) return;
+            finalizado = true;
+            observer.disconnect();
+            reject(new Error(`Timeout (${timeoutMs}ms): o servidor do SIAP não confirmou a alteração de ${nomeAluno} (Aula ${numeroAula}) para ${estadoEsperado}.`));
+        }, timeoutMs);
+
+        // Dispara o clique após o MutationObserver já estar escutando a célula
+        celula.click();
+    });
+}
+
+interface ItemAuditoria {
+    matricula: string;
+    nome: string;
+    esperado: "FALTA" | "PRESENTE";
+}
+
+interface DivergenciaChamada {
+    matricula: string;
+    nome: string;
+    aula: string;
+    esperado: "FALTA" | "PRESENTE";
+    encontrado: string;
+    celula: HTMLElement;
+}
+
+function auditarChamadaNoDOM(containersFrequencia: HTMLElement[], gabarito: ItemAuditoria[]): DivergenciaChamada[] {
+    const divergencias: DivergenciaChamada[] = [];
+
+    for (const item of gabarito) {
+        for (const containerAula of containersFrequencia) {
+            const numeroAula = containerAula.getAttribute("data-numeroaula") || "?";
+            const celula = containerAula.querySelector<HTMLElement>(`.itens .item[data-matricula="${item.matricula}"]`);
+            if (!celula || !isCelulaEditavel(celula)) continue;
+
+            const estadoAtual = lerEstadoCelulaSIAP(celula);
+            if (estadoAtual !== item.esperado) {
+                divergencias.push({
+                    matricula: item.matricula,
+                    nome: item.nome,
+                    aula: numeroAula,
+                    esperado: item.esperado,
+                    encontrado: `${estadoAtual} (attr=${celula.getAttribute("data-ausente")}, txt=${(celula.textContent || "").trim()})`,
+                    celula,
+                });
+            }
+        }
+    }
+
+    return divergencias;
+}
+
+async function preencherFrequenciaNoDOM(alunosPlanilha: AlunoFrequencia[], dataAlvo?: string): Promise<{ preenchidos: number; aulasPreenchidas: number; naoEncontrados: string[] }> {
     const dataNaTela = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada") || dataAlvo || "";
 
     const alunosAtivosSIAP = extrairAlunosAtivosDOM();
-    const mapaNomeParaMatricula = new Map<string, string>();
+    const mapaNomeParaAlunoSIAP = new Map<string, { matricula: string; nome: string }>();
     alunosAtivosSIAP.forEach((a) => {
-        mapaNomeParaMatricula.set(normalizarTexto(a.nome), a.matricula);
+        mapaNomeParaAlunoSIAP.set(normalizarTexto(a.nome), { matricula: a.matricula, nome: a.nome });
     });
 
-    const containerFrequencia = document.querySelector<HTMLElement>(`.listaDeFrequencias[data-data="${dataNaTela}"]:not([data-obsoleta="true"])`) || document.querySelector<HTMLElement>(`.listaDeFrequencias[data-data="${dataNaTela}"]`) || document.querySelector<HTMLElement>('.listaDeFrequencias:not([data-obsoleta="true"])');
+    let containersFrequencia = Array.from(document.querySelectorAll<HTMLElement>(`.listaDeFrequencias[data-data="${dataNaTela}"]:not([data-obsoleta="true"])`));
 
-    if (!containerFrequencia) {
+    if (containersFrequencia.length === 0) {
+        containersFrequencia = Array.from(document.querySelectorAll<HTMLElement>(`.listaDeFrequencias[data-data="${dataNaTela}"]`));
+    }
+
+    if (containersFrequencia.length === 0) {
+        containersFrequencia = Array.from(document.querySelectorAll<HTMLElement>('.listaDeFrequencias:not([data-obsoleta="true"])'));
+    }
+
+    if (containersFrequencia.length === 0) {
         throw new Error(`A grade de chamada de ${dataNaTela} ainda não terminou de carregar no SIAP.`);
     }
 
-    let preenchidos = 0;
+    containersFrequencia.sort((a, b) => {
+        const na = Number(a.getAttribute("data-numeroaula") || "0");
+        const nb = Number(b.getAttribute("data-numeroaula") || "0");
+        return na - nb;
+    });
+
+    const gabarito: ItemAuditoria[] = [];
     const naoEncontrados: string[] = [];
+    const matriculasMapeadas = new Set<string>();
 
     for (const alunoPlanilha of alunosPlanilha) {
         const nomeNorm = normalizarTexto(alunoPlanilha.nome);
-        const matricula = mapaNomeParaMatricula.get(nomeNorm);
+        const alunoSIAP = mapaNomeParaAlunoSIAP.get(nomeNorm);
 
-        if (!matricula) {
+        if (!alunoSIAP) {
             naoEncontrados.push(alunoPlanilha.nome);
             continue;
         }
 
-        const celulasAluno = Array.from(containerFrequencia.querySelectorAll<HTMLElement>(`.itens .item[data-matricula="${matricula}"]`));
+        matriculasMapeadas.add(alunoSIAP.matricula);
+        gabarito.push({
+            matricula: alunoSIAP.matricula,
+            nome: alunoSIAP.nome,
+            esperado: alunoPlanilha.status === "FALTA" ? "FALTA" : "PRESENTE",
+        });
+    }
 
-        if (celulasAluno.length === 0) {
-            naoEncontrados.push(alunoPlanilha.nome);
-            continue;
-        }
-
-        const desejaFalta = alunoPlanilha.status === "FALTA";
-        let alunoProcessado = false;
-
-        for (const celula of celulasAluno) {
-            const bloqueado = (celula.getAttribute("data-bloqueado") || "").toLowerCase() === "true";
-            const situacao = (celula.getAttribute("data-situacao") || "").toLowerCase();
-            if (bloqueado || situacao.includes("transfer")) continue;
-
-            const ausenteAtual = (celula.getAttribute("data-ausente") || "").toLowerCase() === "true";
-
-            if (ausenteAtual !== desejaFalta) {
-                celula.click();
-                await new Promise((r) => setTimeout(r, 35));
-
-                const ausenteDepois = (celula.getAttribute("data-ausente") || "").toLowerCase() === "true";
-                if (ausenteDepois !== desejaFalta) {
-                    celula.click();
-                    await new Promise((r) => setTimeout(r, 40));
-                }
-            }
-            alunoProcessado = true;
-        }
-
-        if (alunoProcessado) {
-            preenchidos++;
+    for (const ativoSIAP of alunosAtivosSIAP) {
+        if (!matriculasMapeadas.has(ativoSIAP.matricula)) {
+            gabarito.push({
+                matricula: ativoSIAP.matricula,
+                nome: ativoSIAP.nome,
+                esperado: "PRESENTE",
+            });
         }
     }
 
-    return { preenchidos, naoEncontrados };
+    // Executa estritamente em fila sequencial: cada clique espera o AJAX `WMAlteraAusencia`
+    // do SIAP responder e renderizar o novo estado no DOM antes de iniciar o próximo clique.
+    const divergenciasIniciais = auditarChamadaNoDOM(containersFrequencia, gabarito);
+    for (const div of divergenciasIniciais) {
+        await clicarEAguardarRespostaSIAP(div.celula, div.esperado, div.nome, div.aula);
+    }
+
+    // Auditoria final pós-sincronização antes de liberar o botão Salvar
+    const divergenciasFinais = auditarChamadaNoDOM(containersFrequencia, gabarito);
+    if (divergenciasFinais.length > 0) {
+        const resumoErros = divergenciasFinais
+            .slice(0, 4)
+            .map((d) => `${d.nome} (Aula ${d.aula}: esperado ${d.esperado}, atual ${d.encontrado})`)
+            .join("; ");
+        throw new Error(`Auditoria bloqueou o salvamento de ${dataNaTela}: ${divergenciasFinais.length} célula(s) divergentes (${resumoErros}).`);
+    }
+
+    return {
+        preenchidos: gabarito.length,
+        aulasPreenchidas: containersFrequencia.length,
+        naoEncontrados,
+    };
 }
 
 function dispararSalvarNoSIAP(): void {
@@ -287,19 +458,19 @@ function dispararSalvarNoSIAP(): void {
     }
     window.setTimeout(() => {
         btnSalvar.click();
-    }, 80);
+    }, 100);
 }
 
-chrome.runtime.onMessage.addListener((msg: MensagemExtensao | { acao: "VERIFICAR_DIAS_LANCADOS_SIAP"; payload: { datas: string[] } }, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg: MensagemExtensao | { acao: "INSPECIONAR_CALENDARIO_SIAP"; payload: { datas: string[] } }, _sender, sendResponse) => {
     try {
         if (msg.acao === "LER_CONTEXTO_SIAP") {
             sendResponse({ ok: true, dados: lerContextoSIAP() });
             return;
         }
 
-        if (msg.acao === "VERIFICAR_DIAS_LANCADOS_SIAP") {
-            const jaLancados = verificarDiasJaLancadosNoCalendario(msg.payload?.datas || []);
-            sendResponse({ ok: true, dados: jaLancados });
+        if (msg.acao === "INSPECIONAR_CALENDARIO_SIAP") {
+            const status = inspecionarCalendarioSIAP(msg.payload?.datas || []);
+            sendResponse({ ok: true, dados: status });
             return;
         }
 

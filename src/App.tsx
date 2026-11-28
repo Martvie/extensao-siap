@@ -96,11 +96,18 @@ interface ProgressoLote {
     concluido: boolean;
 }
 
+interface StatusCalendarioSIAP {
+    diasComAulaNoMes: string[];
+    diasJaLancados: string[];
+    diasSemAulaNaPlanilha: string[];
+}
+
 function App() {
     const [aba, setAba] = useState<AbaAtiva>("LANCAR");
     const [contexto, setContexto] = useState<ContextoPaginaSIAP | null>(null);
     const [diasDisponiveis, setDiasDisponiveis] = useState<string[]>([]);
     const [diasJaLancadosSIAP, setDiasJaLancadosSIAP] = useState<string[]>([]);
+    const [diasSemAulaSIAP, setDiasSemAulaSIAP] = useState<string[]>([]);
     const [resumoPlanilha, setResumoPlanilha] = useState<TurmaPlanilhaResumo[]>([]);
     const [dataAlvo, setDataAlvo] = useState("");
     const [autoSave, setAutoSave] = useState(false);
@@ -144,18 +151,21 @@ function App() {
         return res.dados;
     }
 
-    async function atualizarDiasJaLancados(datas: string[]): Promise<string[]> {
+    async function inspecionarCalendarioNoSIAP(datas: string[]): Promise<StatusCalendarioSIAP> {
         if (datas.length === 0) {
             setDiasJaLancadosSIAP([]);
-            return [];
+            setDiasSemAulaSIAP([]);
+            return { diasComAulaNoMes: [], diasJaLancados: [], diasSemAulaNaPlanilha: [] };
         }
         try {
-            const lancados = await enviarAbaAtiva<string[]>("VERIFICAR_DIAS_LANCADOS_SIAP", { datas });
-            setDiasJaLancadosSIAP(lancados || []);
-            return lancados || [];
+            const status = await enviarAbaAtiva<StatusCalendarioSIAP>("INSPECIONAR_CALENDARIO_SIAP", { datas });
+            setDiasJaLancadosSIAP(status?.diasJaLancados || []);
+            setDiasSemAulaSIAP(status?.diasSemAulaNaPlanilha || []);
+            return status || { diasComAulaNoMes: [], diasJaLancados: [], diasSemAulaNaPlanilha: [] };
         } catch {
             setDiasJaLancadosSIAP([]);
-            return [];
+            setDiasSemAulaSIAP([]);
+            return { diasComAulaNoMes: [], diasJaLancados: [], diasSemAulaNaPlanilha: [] };
         }
     }
 
@@ -259,6 +269,7 @@ function App() {
         if (!isSim && (!turmaId || turmaId === "Não identificada")) {
             setDiasDisponiveis([]);
             setDiasJaLancadosSIAP([]);
+            setDiasSemAulaSIAP([]);
             if (dataTelaSIAP) setDataAlvo(dataTelaSIAP);
             return;
         }
@@ -287,8 +298,9 @@ function App() {
         const validos = diasBrutos.filter(validarDataNaoFutura);
         setDiasDisponiveis(validos);
 
-        const jaLancados = await atualizarDiasJaLancados(validos);
-        const pendentes = validos.filter((d) => !jaLancados.includes(d));
+        const statusCalendario = isSim ? { diasComAulaNoMes: validos, diasJaLancados: [], diasSemAulaNaPlanilha: [] } : await inspecionarCalendarioNoSIAP(validos);
+
+        const pendentes = validos.filter((d) => !statusCalendario.diasJaLancados.includes(d) && !statusCalendario.diasSemAulaNaPlanilha.includes(d));
 
         if (dataTelaSIAP) {
             setDataAlvo(dataTelaSIAP);
@@ -300,8 +312,13 @@ function App() {
             setDataAlvo("");
         }
 
-        const infoPendentes = jaLancados.length > 0 ? ` (${pendentes.length} pendente(s), ${jaLancados.length} já lançado(s))` : "";
-        addLog(`Turma "${alvo}": ${validos.length} dia(s) na planilha${infoPendentes}.`);
+        const detalhes: string[] = [];
+        if (pendentes.length > 0) detalhes.push(`${pendentes.length} pendente(s)`);
+        if (statusCalendario.diasJaLancados.length > 0) detalhes.push(`${statusCalendario.diasJaLancados.length} já lançado(s)`);
+        if (statusCalendario.diasSemAulaNaPlanilha.length > 0) detalhes.push(`${statusCalendario.diasSemAulaNaPlanilha.length} sem aula nesta matéria`);
+
+        const sufixo = detalhes.length > 0 ? ` (${detalhes.join(", ")})` : "";
+        addLog(`Turma "${alvo}": ${validos.length} dia(s) na planilha${sufixo}.`);
     };
 
     const sincronizarTudo = async (forcarRefresh = false) => {
@@ -329,9 +346,10 @@ function App() {
             setContexto(ctx);
             turmaDetectada = ctx.turma;
             dataDetectada = ctx.dataSelecionada;
-            ultimaAssinaturaRef.current = `${ctx.emTelaFrequencia}|${ctx.turma}|${ctx.dataSelecionada}|${ctx.alunosNaTela.length}`;
+            ultimaAssinaturaRef.current = `${ctx.emTelaFrequencia}|${ctx.turma}|${ctx.componenteCurricular}|${ctx.mesCalendarioVisivel || ""}|${ctx.dataSelecionada}|${ctx.alunosNaTela.length}`;
             if (ctx.emTelaFrequencia) {
-                addLog(`SIAP lido: ${ctx.turma} (${ctx.alunosNaTela.length} estudantes ativos).`);
+                const infoAulas = ctx.quantidadeAulasDia && ctx.quantidadeAulasDia > 1 ? ` • ${ctx.quantidadeAulasDia} aulas no dia` : "";
+                addLog(`SIAP lido: ${ctx.turma} (${ctx.alunosNaTela.length} estudantes ativos${infoAulas}).`);
             } else {
                 addLog("SIAP: Aguardando você abrir a tela de Frequência de uma turma.");
             }
@@ -353,14 +371,17 @@ function App() {
 
             try {
                 const ctx = await enviarAbaAtiva<ContextoPaginaSIAP>("LER_CONTEXTO_SIAP");
-                const novaAssinatura = `${ctx.emTelaFrequencia}|${ctx.turma}|${ctx.dataSelecionada}|${ctx.alunosNaTela.length}`;
+                const novaAssinatura = `${ctx.emTelaFrequencia}|${ctx.turma}|${ctx.componenteCurricular}|${ctx.mesCalendarioVisivel || ""}|${ctx.dataSelecionada}|${ctx.alunosNaTela.length}`;
 
                 if (novaAssinatura !== ultimaAssinaturaRef.current) {
                     const assinaturaAnterior = ultimaAssinaturaRef.current;
                     ultimaAssinaturaRef.current = novaAssinatura;
                     setContexto(ctx);
 
-                    const turmaAnterior = assinaturaAnterior.split("|")[1] || "";
+                    const partesAnt = assinaturaAnterior.split("|");
+                    const turmaAnterior = partesAnt[1] || "";
+                    const compAnterior = partesAnt[2] || "";
+                    const mesAnterior = partesAnt[3] || "";
                     const estavaNaFreq = assinaturaAnterior.startsWith("true|");
 
                     if (!ctx.emTelaFrequencia) {
@@ -369,13 +390,14 @@ function App() {
                         }
                         setDiasDisponiveis([]);
                         setDiasJaLancadosSIAP([]);
+                        setDiasSemAulaSIAP([]);
                         setDataAlvo("");
                         setProgressoLote(null);
                         return;
                     }
 
-                    if (ctx.turma !== turmaAnterior) {
-                        addLog(`🔄 Turma alterada no SIAP para "${ctx.turma}".`);
+                    if (ctx.turma !== turmaAnterior || ctx.componenteCurricular !== compAnterior || (ctx.mesCalendarioVisivel || "") !== mesAnterior) {
+                        addLog(`🔄 Calendário atualizado: "${ctx.turma}" (${ctx.mesCalendarioVisivel || ctx.componenteCurricular}).`);
                         await resolverDiasDaTurma(ctx.turma, ctx.dataSelecionada, resumoPlanilhaRef.current, false, modoSimuladoRef.current);
                     } else if (ctx.dataSelecionada) {
                         setDataAlvo(ctx.dataSelecionada);
@@ -392,7 +414,7 @@ function App() {
         return () => window.clearInterval(intervalId);
     }, []);
 
-    const diasPendentes = diasDisponiveis.filter((d) => !diasJaLancadosSIAP.includes(d));
+    const diasPendentes = diasDisponiveis.filter((d) => !diasJaLancadosSIAP.includes(d) && !diasSemAulaSIAP.includes(d));
 
     const selecionarModo = (sequencial: boolean) => {
         setModoSequencial(sequencial);
@@ -467,16 +489,21 @@ function App() {
             addLog(`BLOQUEADO: O dia ${dataAlvo || "selecionado"} não existe na planilha desta turma.`);
             return;
         }
+        if (!modoSequencial && diasSemAulaSIAP.includes(dataAlvo)) {
+            addLog(`BLOQUEADO: O dia ${dataAlvo} não possui aula desta disciplina no calendário do SIAP.`);
+            return;
+        }
         if (contexto?.dataFuturaBloqueada || !validarDataNaoFutura(dataAlvo)) {
             addLog("BLOQUEADO: Data futura não permitida pelo SIAP.");
             return;
         }
 
-        const lancadosAgora = modoSequencial ? await atualizarDiasJaLancados(diasDisponiveis) : diasJaLancadosSIAP;
-        const fila = modoSequencial ? diasDisponiveis.filter((d) => !lancadosAgora.includes(d)) : [dataAlvo];
+        const statusAgora = modoSequencial && !modoSimulado ? await inspecionarCalendarioNoSIAP(diasDisponiveis) : { diasComAulaNoMes: diasDisponiveis, diasJaLancados: diasJaLancadosSIAP, diasSemAulaNaPlanilha: diasSemAulaSIAP };
+
+        const fila = modoSequencial ? diasDisponiveis.filter((d) => !statusAgora.diasJaLancados.includes(d) && !statusAgora.diasSemAulaNaPlanilha.includes(d)) : [dataAlvo];
 
         if (modoSequencial && fila.length === 0) {
-            addLog("✅ Todos os dias da planilha já estão lançados no SIAP!");
+            addLog("✅ Todos os dias com aula desta matéria já estão lançados no SIAP!");
             return;
         }
 
@@ -486,8 +513,11 @@ function App() {
         const turmaAlvo = contexto?.turma || turmaPresencaSel || "1A AGRO (Simulado)";
 
         if (modoSequencial) {
-            if (lancadosAgora.length > 0) {
-                addLog(`⏭️ Pulando ${lancadosAgora.length} dia(s) já lançado(s) no SIAP.`);
+            if (statusAgora.diasJaLancados.length > 0) {
+                addLog(`⏭️ Pulando ${statusAgora.diasJaLancados.length} dia(s) já lançado(s) no SIAP.`);
+            }
+            if (statusAgora.diasSemAulaNaPlanilha.length > 0) {
+                addLog(`📅 Ignorando ${statusAgora.diasSemAulaNaPlanilha.length} dia(s) da planilha sem aula nesta matéria (${statusAgora.diasSemAulaNaPlanilha.join(", ")}).`);
             }
             setProgressoLote({
                 atual: 0,
@@ -528,12 +558,13 @@ function App() {
                 await selecionarEAguardarDataNoSIAP(dia);
 
                 const lote = lotesPreCarregados.get(dia)!;
-                const res = await enviarAbaAtiva<{ preenchidos: number; naoEncontrados: string[] }>("PREENCHER_DIA_SIAP", {
+                const res = await enviarAbaAtiva<{ preenchidos: number; aulasPreenchidas?: number; naoEncontrados: string[] }>("PREENCHER_DIA_SIAP", {
                     alunos: lote.alunos,
                     data: dia,
                 });
 
-                addLog(`${dia}: ${res.preenchidos} estudante(s) marcado(s).`);
+                const infoAulas = res.aulasPreenchidas && res.aulasPreenchidas > 1 ? ` em ${res.aulasPreenchidas} aulas do dia` : "";
+                addLog(`${dia}: ${res.preenchidos} estudante(s) marcado(s)${infoAulas}.`);
                 if (res.naoEncontrados.length > 0) {
                     addLog(`Ignorados (inativos/transferidos): ${res.naoEncontrados.join(", ")}`);
                 }
@@ -569,9 +600,10 @@ function App() {
     const siapPronto = Boolean(contexto?.emTelaFrequencia && contexto.alunosNaTela.length > 0);
     const podeOperar = siapPronto || modoSimulado;
     const diaIndividualNaPlanilha = Boolean(dataAlvo && diasDisponiveis.includes(dataAlvo));
+    const diaIndividualSemAula = Boolean(dataAlvo && diasSemAulaSIAP.includes(dataAlvo));
     const diaIndividualJaLancado = Boolean(dataAlvo && diasJaLancadosSIAP.includes(dataAlvo));
     const bloqueadoDataFutura = Boolean(contexto?.dataFuturaBloqueada || (dataAlvo && !validarDataNaoFutura(dataAlvo)));
-    const bloquearBotaoExecutar = executando || !podeOperar || bloqueadoDataFutura || diasDisponiveis.length === 0 || (modoSequencial && diasPendentes.length === 0) || (!modoSequencial && !diaIndividualNaPlanilha);
+    const bloquearBotaoExecutar = executando || !podeOperar || bloqueadoDataFutura || diasDisponiveis.length === 0 || (modoSequencial && diasPendentes.length === 0) || (!modoSequencial && (!diaIndividualNaPlanilha || diaIndividualSemAula));
 
     const conectada = Boolean(apiUrl);
     const turmaObjAtual = resumoPlanilha.find((t) => t.turma === turmaPresencaSel);
@@ -660,12 +692,12 @@ function App() {
                         <div className={`status-box ${siapPronto ? "ok" : "warn"}`}>
                             <span className="status-label">1. Tela do SIAP</span>
                             <span className="status-val">{siapPronto ? contexto?.turma : "Fora da chamada"}</span>
-                            <span className="status-sub">{siapPronto ? `${contexto?.alunosNaTela.length} estudantes` : "Abra a Frequência"}</span>
+                            <span className="status-sub">{siapPronto ? `${contexto?.alunosNaTela.length} ativos${contexto?.quantidadeAulasDia && contexto.quantidadeAulasDia > 1 ? ` • ${contexto.quantidadeAulasDia} aulas/dia` : ""}` : "Abra a Frequência"}</span>
                         </div>
                         <div className={`status-box ${diasDisponiveis.length > 0 ? "ok" : "warn"}`}>
                             <span className="status-label">2. Planilha</span>
                             <span className="status-val">{diasDisponiveis.length > 0 ? `${diasPendentes.length} pendente(s)` : "Nenhum dia"}</span>
-                            <span className="status-sub">{diasDisponiveis.length > 0 ? `${diasDisponiveis.length} total • ${diasJaLancadosSIAP.length} lançado(s)` : "Sem registros"}</span>
+                            <span className="status-sub">{diasDisponiveis.length > 0 ? `${diasJaLancadosSIAP.length} lançado(s) • ${diasSemAulaSIAP.length} sem aula` : "Sem registros"}</span>
                         </div>
                     </div>
 
@@ -702,7 +734,7 @@ function App() {
                                 <span className="mode-title">
                                     <Layers size={12} /> Pendentes ({diasPendentes.length})
                                 </span>
-                                <span className="mode-desc">{diasJaLancadosSIAP.length > 0 ? `Pula ${diasJaLancadosSIAP.length} já lançado(s).` : "Preenche e salva em sequência."}</span>
+                                <span className="mode-desc">{diasJaLancadosSIAP.length > 0 || diasSemAulaSIAP.length > 0 ? "Só dias com aula pendentes." : "Preenche e salva em sequência."}</span>
                             </button>
                         </div>
 
@@ -716,9 +748,10 @@ function App() {
                                         {contexto?.dataSelecionada && !diasDisponiveis.includes(contexto.dataSelecionada) && <option value={contexto.dataSelecionada}>{contexto.dataSelecionada} (No SIAP — Não está na planilha)</option>}
                                         {diasDisponiveis.map((d) => {
                                             const jaLancado = diasJaLancadosSIAP.includes(d);
+                                            const semAula = diasSemAulaSIAP.includes(d);
                                             return (
                                                 <option key={d} value={d}>
-                                                    {d} {jaLancado ? "(Já lançado no SIAP)" : d === contexto?.dataSelecionada ? "(Aberto no SIAP • Pendente)" : "(Pendente)"}
+                                                    {d} {semAula ? "(Sem aula nesta matéria)" : jaLancado ? "(Já lançado no SIAP)" : d === contexto?.dataSelecionada ? "(Aberto no SIAP • Pendente)" : "(Pendente)"}
                                                 </option>
                                             );
                                         })}
@@ -734,7 +767,16 @@ function App() {
                                     </div>
                                 )}
 
-                                {podeOperar && diaIndividualNaPlanilha && diaIndividualJaLancado && (
+                                {podeOperar && diaIndividualNaPlanilha && diaIndividualSemAula && (
+                                    <div className="warn-inline">
+                                        <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                                        <div>
+                                            <strong>Sem aula nesta disciplina ({dataAlvo}):</strong> O calendário do SIAP indica que esta matéria não tem aula neste dia (ou é feriado). Escolha outro dia ou use <strong>Pendentes ({diasPendentes.length})</strong>.
+                                        </div>
+                                    </div>
+                                )}
+
+                                {podeOperar && diaIndividualNaPlanilha && !diaIndividualSemAula && diaIndividualJaLancado && (
                                     <div className="guide-box">
                                         <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
                                         <div>
@@ -766,8 +808,8 @@ function App() {
                                 ) : (
                                     <div className="hint-auto">
                                         <span>
-                                            <strong>Modo Sequencial ativado:</strong> Vai lançar e salvar <strong>{diasPendentes.length} dia(s) pendente(s)</strong>
-                                            {diasJaLancadosSIAP.length > 0 ? ` (ignorando automaticamente ${diasJaLancadosSIAP.length} dia(s) que já estão lançados no SIAP).` : "."}
+                                            <strong>Modo Sequencial ativado:</strong> Vai lançar e salvar <strong>{diasPendentes.length} dia(s) com aula pendente(s)</strong>
+                                            {diasJaLancadosSIAP.length > 0 || diasSemAulaSIAP.length > 0 ? ` (pulando ${diasJaLancadosSIAP.length} já lançado(s) e ${diasSemAulaSIAP.length} sem aula nesta matéria).` : "."}
                                         </span>
                                     </div>
                                 )}
@@ -781,7 +823,7 @@ function App() {
 
                         <button className="btn-primary" disabled={bloquearBotaoExecutar} onClick={executar}>
                             <Play size={15} />
-                            {executando ? (progressoLote ? `Lançando (${progressoLote.atual}/${progressoLote.total})...` : "Preenchendo no SIAP...") : !podeOperar ? "Abra a Frequência no SIAP" : modoSequencial ? (diasPendentes.length === 0 ? "Todos os dias já lançados!" : `Lançar e Salvar Pendentes (${diasPendentes.length})`) : !diaIndividualNaPlanilha ? "Dia não está na planilha" : autoSave ? `Preencher e Salvar (${dataAlvo})` : `Preencher Dia (${dataAlvo})`}
+                            {executando ? (progressoLote ? `Lançando (${progressoLote.atual}/${progressoLote.total})...` : "Preenchendo no SIAP...") : !podeOperar ? "Abra a Frequência no SIAP" : modoSequencial ? (diasPendentes.length === 0 ? "Nenhum dia pendente com aula!" : `Lançar e Salvar Pendentes (${diasPendentes.length})`) : !diaIndividualNaPlanilha ? "Dia não está na planilha" : diaIndividualSemAula ? "Dia sem aula nesta matéria" : autoSave ? `Preencher e Salvar (${dataAlvo})` : `Preencher Dia (${dataAlvo})`}
                         </button>
                     </div>
                 </>
