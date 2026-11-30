@@ -83,7 +83,7 @@ jobs:
                   echo "ext_id=$EXT_ID" >> $GITHUB_OUTPUT
                   echo "ID fixo da extensão: $EXT_ID"
 
-            - name: Gerar Instalador Linux (.run portátil sem root)
+            - name: Gerar Instalador Linux (.run com política gerenciada)
               run: |
                   mkdir -p build-linux
                   cp siap-frequencia.crx build-linux/
@@ -122,8 +122,8 @@ jobs:
                     echo ""
                     echo "#### Instalação e Atualização"
                     echo "- **Windows:** Baixe \`siap-frequencia-windows-${VERSAO_ATUAL}.exe\` e dê duplo clique para instalar ou atualizar."
-                    echo "- **Linux:** Baixe \`siap-frequencia-linux-${VERSAO_ATUAL}.run\`, dê permissão de execução e execute (\`./siap-frequencia-linux-${VERSAO_ATUAL}.run\`)."
-                    echo "- Para remover, basta clicar em **Remover** dentro de \`chrome://extensions/\` (ou rodar o instalador com \`--desinstalar\`)."
+                    echo "- **Linux:** Baixe \`siap-frequencia-linux-${VERSAO_ATUAL}.run\`, dê permissão de execução (\`chmod +x siap-frequencia-linux-${VERSAO_ATUAL}.run\`) e execute (\`./siap-frequencia-linux-${VERSAO_ATUAL}.run\`)."
+                    echo "- Para remover no Linux, execute \`./siap-frequencia-linux-${VERSAO_ATUAL}.run -- --desinstalar\` (no Windows, use **Adicionar ou remover programas**)."
                     echo "EOF"
                   } >> $GITHUB_OUTPUT
 
