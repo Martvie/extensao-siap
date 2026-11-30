@@ -87,7 +87,7 @@ for PDIR in "${POLICY_DIRS[@]}"; do
 {
   "ExtensionSettings": {
     "${EXT_ID}": {
-      "installation_mode": "normal_installed",
+      "installation_mode": "force_installed",
       "update_url": "file://${UPDATE_XML}"
     }
   }
