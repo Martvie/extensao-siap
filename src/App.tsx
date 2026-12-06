@@ -1,4 +1,4 @@
-import { Bug, CheckCircle2, ClipboardList, Database, Download, FlaskConical, GraduationCap, RefreshCw, Settings, Sparkles } from "lucide-react";
+import { Bug, CheckCircle2, ClipboardList, Database, FlaskConical, GraduationCap, RefreshCw, Settings, Sparkles } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import styled from "styled-components";
@@ -10,7 +10,6 @@ import { TurmasSiapPage } from "./pages/TurmasSiapPage";
 import { SheetsService } from "./sheets-service";
 import { ButtonOutline, Card, GlobalStyle, Label } from "./styles/GlobalStyles";
 import { ContextoPaginaSIAP, LoteFrequenciaDia, normalizarTurma, TurmaPlanilhaResumo, validarDataNaoFutura } from "./types";
-import { InfoAtualizacao, verificarAtualizacaoGitHub } from "./update-checker";
 
 type AbaAtiva = "LANCAR" | "TURMAS_SIAP" | "PLANILHA" | "PRESENCAS" | "DEBUG";
 
@@ -33,7 +32,7 @@ const Header = styled.header`
     justify-content: space-between;
     align-items: center;
     gap: 6px;
-    background: #0f172a;
+    background: #4a9930;
     color: #fff;
     padding: 10px;
     border-radius: 9px;
@@ -72,35 +71,6 @@ const ButtonIcon = styled.button<{ $active?: boolean }>`
     &:hover {
         background: ${(props) => (props.$active ? "#991b1b" : "#334155")};
     }
-`;
-
-const UpdateBanner = styled.div`
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 6px;
-    background: #dcfce7;
-    border: 1px solid #86efac;
-    color: #166534;
-    padding: 7px 9px;
-    border-radius: 8px;
-    font-size: 11.5px;
-`;
-
-const DownloadLink = styled.a`
-    background: #16a34a;
-    color: #fff;
-    border: none;
-    text-decoration: none;
-    padding: 4px 7px;
-    border-radius: 6px;
-    font-size: 10.5px;
-    font-weight: 600;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    white-space: nowrap;
 `;
 
 const SimBanner = styled.div`
@@ -207,7 +177,6 @@ function App() {
     const [apiUrl, setApiUrl] = useState("");
     const [mostrarConfig, setMostrarConfig] = useState(false);
     const [modoSimulado, setModoSimulado] = useState(false);
-    const [atualizacao, setAtualizacao] = useState<InfoAtualizacao | null>(null);
 
     const [turmaPresencaSel, setTurmaPresencaSel] = useState("");
     const [diaPresencaSel, setDiaPresencaSel] = useState("");
@@ -409,17 +378,6 @@ function App() {
     };
 
     const sincronizarTudo = async (forcarRefresh = false) => {
-        verificarAtualizacaoGitHub(forcarRefresh).then((info) => {
-            if (info?.temAtualizacao) {
-                setAtualizacao(info);
-                if (forcarRefresh) {
-                    addLog(`🆕 Nova versão (${info.versaoNova}) disponível no GitHub!`);
-                }
-            } else {
-                setAtualizacao(null);
-            }
-        });
-
         const simAtivo = await SheetsService.isModoSimulado();
         setModoSimulado(simAtivo);
         modoSimuladoRef.current = simAtivo;
@@ -702,7 +660,7 @@ function App() {
                     <ButtonIcon title={modoSimulado ? "Sair da Simulação" : "Testar com Dados Simulados"} onClick={alternarModoSimulado}>
                         <FlaskConical size={15} color={modoSimulado ? "#c084fc" : "#e2e8f0"} />
                     </ButtonIcon>
-                    <ButtonIcon title="Forçar atualização da planilha, tela e versão" onClick={() => sincronizarTudo(true)}>
+                    <ButtonIcon title="Forçar atualização da planilha e da tela" onClick={() => sincronizarTudo(true)}>
                         <RefreshCw size={15} />
                     </ButtonIcon>
                     <ButtonIcon title="Configurações da Planilha" onClick={() => setMostrarConfig(!mostrarConfig)}>
@@ -710,17 +668,6 @@ function App() {
                     </ButtonIcon>
                 </HeaderActions>
             </Header>
-
-            {atualizacao?.temAtualizacao && (
-                <UpdateBanner>
-                    <span>
-                        <strong>Nova versão ({atualizacao.versaoNova})</strong> disponível!
-                    </span>
-                    <DownloadLink href={atualizacao.urlDownload} target="_blank" rel="noreferrer">
-                        <Download size={12} /> Baixar
-                    </DownloadLink>
-                </UpdateBanner>
-            )}
 
             {modoSimulado && (
                 <SimBanner>
