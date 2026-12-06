@@ -39,16 +39,31 @@ function isCelulaCalendarioLancada(td: HTMLElement): boolean {
     return false;
 }
 
-interface StatusCalendarioSIAP {
+export interface StatusCalendarioSIAP {
+    mesVisivel: string;
     diasComAulaNoMes: string[];
+    diasNoMesAtual: string[];
+    diasForaDoMesAtual: string[];
     diasJaLancados: string[];
     diasSemAulaNaPlanilha: string[];
 }
 
+function obterMesAnoCalendarioVisivel(): { mes: string; ano: string; rotulo: string } {
+    const selMes = document.querySelector<HTMLSelectElement>("#selectMesCalendarioMensal");
+    const tabelaMes = document.querySelector<HTMLElement>("#cphFuncionalidade_cphCampos_CalendarioMensal table.mes");
+    const mes = (tabelaMes?.getAttribute("mes") || selMes?.value || "").trim();
+    const ano = (tabelaMes?.getAttribute("ano") || "").trim();
+    const rotulo = selMes?.selectedOptions?.[0]?.text?.trim() || (mes && ano ? `${mes.padStart(2, "0")}/${ano}` : mes);
+    return { mes, ano, rotulo };
+}
+
 function inspecionarCalendarioSIAP(datasPlanilha: string[]): StatusCalendarioSIAP {
     const diasComAulaNoMes: string[] = [];
+    const diasNoMesAtual: string[] = [];
+    const diasForaDoMesAtual: string[] = [];
     const diasJaLancados: string[] = [];
     const diasSemAulaNaPlanilha: string[] = [];
+    const infoMes = obterMesAnoCalendarioVisivel();
 
     const celulasComAula = document.querySelectorAll<HTMLElement>('#cphFuncionalidade_cphCampos_CalendarioMensal td[data-lancamento-frequencia="True"]');
     celulasComAula.forEach((td) => {
@@ -65,8 +80,11 @@ function inspecionarCalendarioSIAP(datasPlanilha: string[]): StatusCalendarioSIA
 
         const td = document.querySelector<HTMLElement>(`#cphFuncionalidade_cphCampos_CalendarioMensal td[data-canonica="${canonica}"]`);
         if (!td) {
+            diasForaDoMesAtual.push(dataStr);
             continue;
         }
+
+        diasNoMesAtual.push(dataStr);
 
         if (!isCelulaCalendarioComAula(td)) {
             diasSemAulaNaPlanilha.push(dataStr);
@@ -79,7 +97,10 @@ function inspecionarCalendarioSIAP(datasPlanilha: string[]): StatusCalendarioSIA
     }
 
     return {
+        mesVisivel: infoMes.rotulo,
         diasComAulaNoMes,
+        diasNoMesAtual,
+        diasForaDoMesAtual,
         diasJaLancados,
         diasSemAulaNaPlanilha,
     };
@@ -173,8 +194,8 @@ function lerContextoSIAP(): ContextoPaginaSIAP {
     const composicaoInput = getInputVal("#cphFuncionalidade_cphCampos_txtComposicao");
     const disciplinaInput = getInputVal("#cphFuncionalidade_cphCampos_txtDisciplina");
     const dataInput = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada");
-    const mesCalendarioEl = document.querySelector<HTMLSelectElement>("#selectMesCalendarioMensal");
-    const mesCalendarioVisivel = (mesCalendarioEl?.value || "").trim();
+    const infoMes = obterMesAnoCalendarioVisivel();
+    const mesCalendarioVisivel = infoMes.rotulo || infoMes.mes;
 
     const alunosAtivos = extrairAlunosAtivosDOM();
     const containerControle = document.querySelector("#cphFuncionalidade_cphCampos_ControleFrequenciaAluno") || document.querySelector(".listaDeAlunos");
@@ -225,6 +246,26 @@ function selecionarTurmaNoSIAP(turmaId: string): boolean {
     return false;
 }
 
+function dispararTrocaMesNoSIAP(mesNumero: number): { jaEstavaNoMes: boolean } {
+    const selMes = document.querySelector<HTMLSelectElement>("#selectMesCalendarioMensal");
+    if (!selMes) {
+        throw new Error("Seletor de mês (#selectMesCalendarioMensal) não encontrado no SIAP.");
+    }
+    const alvoStr = String(mesNumero);
+    if (selMes.value === alvoStr) {
+        return { jaEstavaNoMes: true };
+    }
+    const optExiste = Array.from(selMes.options).some((o) => o.value === alvoStr);
+    if (!optExiste) {
+        throw new Error(`Mês ${mesNumero} não disponível no calendário do SIAP.`);
+    }
+    selMes.value = alvoStr;
+    window.setTimeout(() => {
+        selMes.dispatchEvent(new Event("change", { bubbles: true }));
+    }, 50);
+    return { jaEstavaNoMes: false };
+}
+
 function dispararTrocaDataNoSIAP(dataAlvo: string): { jaEstavaNaData: boolean; clicou: boolean } {
     const dataAtual = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada");
     const colunasAtuais = document.querySelectorAll(`.listaDeFrequencias[data-data="${dataAlvo}"]`);
@@ -240,7 +281,7 @@ function dispararTrocaDataNoSIAP(dataAlvo: string): { jaEstavaNaData: boolean; c
 
     const celulaDia = document.querySelector<HTMLElement>(`#cphFuncionalidade_cphCampos_CalendarioMensal td[data-canonica="${dataCanonica}"]`);
     if (!celulaDia) {
-        throw new Error(`Dia ${dataAlvo} não encontrado no calendário deste mês no SIAP. Mude o mês no calendário do SIAP e tente novamente.`);
+        throw new Error(`Dia ${dataAlvo} não está visível no calendário atual do SIAP. Selecione o mês correspondente no SIAP e tente novamente.`);
     }
 
     if (!isCelulaCalendarioComAula(celulaDia)) {
@@ -643,7 +684,6 @@ function instalarListenersTelemetria() {
         for (const m of mutations) {
             const alvo = m.target instanceof Element ? m.target : m.target.parentElement;
             if (!alvo) continue;
-            // Ignora alterações triviais de tooltip/cursor
             const seletor = gerarSeletorElemento(alvo);
             if (m.type === "childList" && (m.addedNodes.length > 0 || m.removedNodes.length > 0)) {
                 temMudancaEstruturalRelevante = true;
@@ -766,7 +806,6 @@ async function pararTelemetria(): Promise<SessaoTelemetriaSIAP | null> {
     return sessaoTelemetria;
 }
 
-// Retoma gravação automaticamente se a página recarregou (postback completo do ASP.NET) durante uma sessão ativa
 chrome.storage.local
     .get(STORAGE_TELEMETRIA_KEY)
     .then((stored) => {
@@ -788,7 +827,7 @@ chrome.storage.local
     })
     .catch(() => {});
 
-chrome.runtime.onMessage.addListener((msg: MensagemExtensao | { acao: "INSPECIONAR_CALENDARIO_SIAP"; payload: { datas: string[] } }, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg: MensagemExtensao | { acao: "INSPECIONAR_CALENDARIO_SIAP"; payload: { datas: string[] } } | { acao: "SELECIONAR_MES_SIAP"; payload: { mes: number } }, _sender, sendResponse) => {
     try {
         if (msg.acao === "LER_CONTEXTO_SIAP") {
             sendResponse({ ok: true, dados: lerContextoSIAP() });
@@ -804,6 +843,12 @@ chrome.runtime.onMessage.addListener((msg: MensagemExtensao | { acao: "INSPECION
         if (msg.acao === "SELECIONAR_TURMA_SIAP") {
             const trocou = selecionarTurmaNoSIAP(msg.payload.turmaId);
             sendResponse({ ok: trocou, erro: trocou ? undefined : "Seletor de turma não encontrado nesta tela." });
+            return;
+        }
+
+        if (msg.acao === "SELECIONAR_MES_SIAP") {
+            const resultado = dispararTrocaMesNoSIAP(Number(msg.payload?.mes));
+            sendResponse({ ok: true, dados: resultado });
             return;
         }
 

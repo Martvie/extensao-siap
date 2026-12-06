@@ -14,7 +14,10 @@ import { ContextoPaginaSIAP, LoteFrequenciaDia, normalizarTurma, TurmaPlanilhaRe
 type AbaAtiva = "LANCAR" | "TURMAS_SIAP" | "PLANILHA" | "PRESENCAS" | "DEBUG";
 
 interface StatusCalendarioSIAP {
+    mesVisivel: string;
     diasComAulaNoMes: string[];
+    diasNoMesAtual: string[];
+    diasForaDoMesAtual: string[];
     diasJaLancados: string[];
     diasSemAulaNaPlanilha: string[];
 }
@@ -32,7 +35,7 @@ const Header = styled.header`
     justify-content: space-between;
     align-items: center;
     gap: 6px;
-    background: #4a9930;
+    background: #0f172a;
     color: #fff;
     padding: 10px;
     border-radius: 9px;
@@ -163,6 +166,7 @@ function App() {
     const [aba, setAba] = useState<AbaAtiva>("LANCAR");
     const [contexto, setContexto] = useState<ContextoPaginaSIAP | null>(null);
     const [diasDisponiveis, setDiasDisponiveis] = useState<string[]>([]);
+    const [diasForaDoMesSIAP, setDiasForaDoMesSIAP] = useState<string[]>([]);
     const [diasJaLancadosSIAP, setDiasJaLancadosSIAP] = useState<string[]>([]);
     const [diasSemAulaSIAP, setDiasSemAulaSIAP] = useState<string[]>([]);
     const [resumoPlanilha, setResumoPlanilha] = useState<TurmaPlanilhaResumo[]>([]);
@@ -209,19 +213,22 @@ function App() {
 
     async function inspecionarCalendarioNoSIAP(datas: string[]): Promise<StatusCalendarioSIAP> {
         if (datas.length === 0) {
+            setDiasForaDoMesSIAP([]);
             setDiasJaLancadosSIAP([]);
             setDiasSemAulaSIAP([]);
-            return { diasComAulaNoMes: [], diasJaLancados: [], diasSemAulaNaPlanilha: [] };
+            return { mesVisivel: "", diasComAulaNoMes: [], diasNoMesAtual: [], diasForaDoMesAtual: [], diasJaLancados: [], diasSemAulaNaPlanilha: [] };
         }
         try {
             const status = await enviarAbaAtiva<StatusCalendarioSIAP>("INSPECIONAR_CALENDARIO_SIAP", { datas });
+            setDiasForaDoMesSIAP(status?.diasForaDoMesAtual || []);
             setDiasJaLancadosSIAP(status?.diasJaLancados || []);
             setDiasSemAulaSIAP(status?.diasSemAulaNaPlanilha || []);
-            return status || { diasComAulaNoMes: [], diasJaLancados: [], diasSemAulaNaPlanilha: [] };
+            return status || { mesVisivel: "", diasComAulaNoMes: [], diasNoMesAtual: [], diasForaDoMesAtual: [], diasJaLancados: [], diasSemAulaNaPlanilha: [] };
         } catch {
+            setDiasForaDoMesSIAP([]);
             setDiasJaLancadosSIAP([]);
             setDiasSemAulaSIAP([]);
-            return { diasComAulaNoMes: [], diasJaLancados: [], diasSemAulaNaPlanilha: [] };
+            return { mesVisivel: "", diasComAulaNoMes: [], diasNoMesAtual: datas, diasForaDoMesAtual: [], diasJaLancados: [], diasSemAulaNaPlanilha: [] };
         }
     }
 
@@ -324,6 +331,7 @@ function App() {
 
         if (!isSim && (!turmaId || turmaId === "Não identificada")) {
             setDiasDisponiveis([]);
+            setDiasForaDoMesSIAP([]);
             setDiasJaLancadosSIAP([]);
             setDiasSemAulaSIAP([]);
             if (dataTelaSIAP) setDataAlvo(dataTelaSIAP);
@@ -354,14 +362,18 @@ function App() {
         const validos = diasBrutos.filter(validarDataNaoFutura);
         setDiasDisponiveis(validos);
 
-        const statusCalendario = isSim ? { diasComAulaNoMes: validos, diasJaLancados: [], diasSemAulaNaPlanilha: [] } : await inspecionarCalendarioNoSIAP(validos);
+        const statusCalendario = isSim ? { mesVisivel: "", diasComAulaNoMes: validos, diasNoMesAtual: validos, diasForaDoMesAtual: [], diasJaLancados: [], diasSemAulaNaPlanilha: [] } : await inspecionarCalendarioNoSIAP(validos);
 
-        const pendentes = validos.filter((d) => !statusCalendario.diasJaLancados.includes(d) && !statusCalendario.diasSemAulaNaPlanilha.includes(d));
+        const pendentesMesAtual = statusCalendario.diasNoMesAtual.filter((d) => !statusCalendario.diasJaLancados.includes(d) && !statusCalendario.diasSemAulaNaPlanilha.includes(d));
 
-        if (dataTelaSIAP) {
+        if (dataTelaSIAP && statusCalendario.diasNoMesAtual.includes(dataTelaSIAP)) {
             setDataAlvo(dataTelaSIAP);
-        } else if (pendentes.length > 0) {
-            setDataAlvo(pendentes[pendentes.length - 1]);
+        } else if (pendentesMesAtual.length > 0) {
+            setDataAlvo(pendentesMesAtual[pendentesMesAtual.length - 1]);
+        } else if (statusCalendario.diasNoMesAtual.length > 0) {
+            setDataAlvo(statusCalendario.diasNoMesAtual[statusCalendario.diasNoMesAtual.length - 1]);
+        } else if (dataTelaSIAP) {
+            setDataAlvo(dataTelaSIAP);
         } else if (validos.length > 0) {
             setDataAlvo(validos[validos.length - 1]);
         } else {
@@ -369,12 +381,17 @@ function App() {
         }
 
         const detalhes: string[] = [];
-        if (pendentes.length > 0) detalhes.push(`${pendentes.length} pendente(s)`);
+        if (pendentesMesAtual.length > 0) detalhes.push(`${pendentesMesAtual.length} pendente(s) no mês atual`);
         if (statusCalendario.diasJaLancados.length > 0) detalhes.push(`${statusCalendario.diasJaLancados.length} já lançado(s)`);
+        if (statusCalendario.diasForaDoMesAtual.length > 0) detalhes.push(`${statusCalendario.diasForaDoMesAtual.length} em outro(s) mês(es)`);
         if (statusCalendario.diasSemAulaNaPlanilha.length > 0) detalhes.push(`${statusCalendario.diasSemAulaNaPlanilha.length} sem aula nesta matéria`);
 
         const sufixo = detalhes.length > 0 ? ` (${detalhes.join(", ")})` : "";
         addLog(`Turma "${alvo}": ${validos.length} dia(s) na planilha${sufixo}.`);
+
+        if (statusCalendario.diasForaDoMesAtual.length > 0) {
+            addLog(`📅 Atenção: ${statusCalendario.diasForaDoMesAtual.length} dia(s) da planilha estão em outro mês (${statusCalendario.diasForaDoMesAtual.join(", ")}). Troque o mês no calendário do SIAP para lançá-los.`);
+        }
     };
 
     const sincronizarTudo = async (forcarRefresh = false) => {
@@ -434,6 +451,7 @@ function App() {
                             addLog("⏸️ Você saiu da tela de Frequência do SIAP. Preenchimento bloqueado.");
                         }
                         setDiasDisponiveis([]);
+                        setDiasForaDoMesSIAP([]);
                         setDiasJaLancadosSIAP([]);
                         setDiasSemAulaSIAP([]);
                         setDataAlvo("");
@@ -459,7 +477,7 @@ function App() {
         return () => window.clearInterval(intervalId);
     }, []);
 
-    const diasPendentes = diasDisponiveis.filter((d) => !diasJaLancadosSIAP.includes(d) && !diasSemAulaSIAP.includes(d));
+    const diasPendentes = diasDisponiveis.filter((d) => !diasForaDoMesSIAP.includes(d) && !diasJaLancadosSIAP.includes(d) && !diasSemAulaSIAP.includes(d));
 
     const selecionarModo = (sequencial: boolean) => {
         setModoSequencial(sequencial);
@@ -534,6 +552,10 @@ function App() {
             addLog(`BLOQUEADO: O dia ${dataAlvo || "selecionado"} não existe na planilha desta turma.`);
             return;
         }
+        if (!modoSequencial && diasForaDoMesSIAP.includes(dataAlvo)) {
+            addLog(`BLOQUEADO: O dia ${dataAlvo} pertence a outro mês. Selecione o mês correspondente no calendário do SIAP.`);
+            return;
+        }
         if (!modoSequencial && diasSemAulaSIAP.includes(dataAlvo)) {
             addLog(`BLOQUEADO: O dia ${dataAlvo} não possui aula desta disciplina no calendário do SIAP.`);
             return;
@@ -543,12 +565,26 @@ function App() {
             return;
         }
 
-        const statusAgora = modoSequencial && !modoSimulado ? await inspecionarCalendarioNoSIAP(diasDisponiveis) : { diasComAulaNoMes: diasDisponiveis, diasJaLancados: diasJaLancadosSIAP, diasSemAulaNaPlanilha: diasSemAulaSIAP };
+        const statusAgora =
+            modoSequencial && !modoSimulado
+                ? await inspecionarCalendarioNoSIAP(diasDisponiveis)
+                : {
+                      mesVisivel: "",
+                      diasComAulaNoMes: diasDisponiveis,
+                      diasNoMesAtual: diasDisponiveis,
+                      diasForaDoMesAtual: diasForaDoMesSIAP,
+                      diasJaLancados: diasJaLancadosSIAP,
+                      diasSemAulaNaPlanilha: diasSemAulaSIAP,
+                  };
 
-        const fila = modoSequencial ? diasDisponiveis.filter((d) => !statusAgora.diasJaLancados.includes(d) && !statusAgora.diasSemAulaNaPlanilha.includes(d)) : [dataAlvo];
+        const fila = modoSequencial ? statusAgora.diasNoMesAtual.filter((d) => !statusAgora.diasJaLancados.includes(d) && !statusAgora.diasSemAulaNaPlanilha.includes(d)) : [dataAlvo];
 
         if (modoSequencial && fila.length === 0) {
-            addLog("✅ Todos os dias com aula desta matéria já estão lançados no SIAP!");
+            if (statusAgora.diasForaDoMesAtual.length > 0) {
+                addLog(`📅 Nenhum dia pendente no mês atual. Há ${statusAgora.diasForaDoMesAtual.length} dia(s) pendente(s) em outro mês (${statusAgora.diasForaDoMesAtual.join(", ")}). Troque o mês no calendário do SIAP.`);
+            } else {
+                addLog("✅ Todos os dias com aula desta matéria já estão lançados no SIAP!");
+            }
             return;
         }
 
@@ -558,6 +594,9 @@ function App() {
         const turmaAlvo = contexto?.turma || turmaPresencaSel || "1A AGRO (Simulado)";
 
         if (modoSequencial) {
+            if (statusAgora.diasForaDoMesAtual.length > 0) {
+                addLog(`📅 Executando ${fila.length} dia(s) do mês atual. Outros ${statusAgora.diasForaDoMesAtual.length} dia(s) aguardam troca de mês no calendário (${statusAgora.diasForaDoMesAtual.join(", ")}).`);
+            }
             if (statusAgora.diasJaLancados.length > 0) {
                 addLog(`⏭️ Pulando ${statusAgora.diasJaLancados.length} dia(s) já lançado(s) no SIAP.`);
             }

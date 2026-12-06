@@ -1,11 +1,12 @@
 {
     "name": "siap-frequencia-ext",
     "private": true,
-    "version": "2026.12.6",
+    "version": "2026.12.6.1",
     "type": "module",
     "scripts": {
         "dev": "vite",
         "build": "tsc && vite build",
+        "pack": "node scripts/pack.mjs",
         "sync": "tsx sync-frequencia.ts",
         "sync:check": "tsc -p tsconfig.sync.json"
     },

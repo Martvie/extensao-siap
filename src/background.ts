@@ -1,6 +1,16 @@
 import { SheetsService } from "./sheets-service";
 import { LoteFrequenciaDia, MensagemExtensao, TurmaPlanilhaResumo } from "./types";
 
+function configurarAberturaSidePanel() {
+    if (chrome.sidePanel?.setPanelBehavior) {
+        chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+    }
+}
+
+configurarAberturaSidePanel();
+chrome.runtime.onInstalled.addListener(() => configurarAberturaSidePanel());
+chrome.runtime.onStartup.addListener(() => configurarAberturaSidePanel());
+
 let cacheResumo: TurmaPlanilhaResumo[] | null = null;
 const cacheDias = new Map<string, string[]>();
 const cacheLotes = new Map<string, LoteFrequenciaDia>();
