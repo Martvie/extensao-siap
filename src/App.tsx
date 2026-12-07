@@ -1,4 +1,4 @@
-import { Bug, CheckCircle2, ClipboardList, Database, FlaskConical, GraduationCap, RefreshCw, Settings, Sparkles } from "lucide-react";
+import { BookOpenCheck, Bug, CheckCircle2, ClipboardList, Database, FlaskConical, GraduationCap, RefreshCw, Settings, Sparkles } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import styled from "styled-components";
@@ -7,11 +7,15 @@ import { DebugTelemetriaPage } from "./pages/DebugTelemetriaPage";
 import { LancarPresencasPage, ProgressoLote } from "./pages/LancarPresencasPage";
 import { PlanilhaPage } from "./pages/PlanilhaPage";
 import { TurmasSiapPage } from "./pages/TurmasSiapPage";
+import { ProgressoValidacaoLote, ValidarAulasPage } from "./pages/ValidarAulasPage";
 import { SheetsService } from "./sheets-service";
 import { ButtonOutline, Card, GlobalStyle, Label } from "./styles/GlobalStyles";
-import { ContextoPaginaSIAP, LoteFrequenciaDia, normalizarTurma, TurmaPlanilhaResumo, validarDataNaoFutura } from "./types";
+import { ContextoConteudoSIAP, ContextoPaginaSIAP, DIA_NAO_PLANEJADO_MOTIVO, LIMITE_TEXTO_OUTROS_MATERIAL, LoteFrequenciaDia, MaterialApoioOpcao, normalizarTurma, ResultadoValidacaoAulaSIAP, StatusCalendarioConteudoSIAP, TEXTO_PADRAO_OUTROS_MATERIAL, TurmaPlanilhaResumo, validarDataNaoFutura } from "./types";
 
-type AbaAtiva = "LANCAR" | "TURMAS_SIAP" | "PLANILHA" | "PRESENCAS" | "DEBUG";
+type AbaAtiva = "LANCAR" | "VALIDAR_AULAS" | "TURMAS_SIAP" | "PLANILHA" | "PRESENCAS" | "DEBUG";
+
+const STORAGE_MATERIAL_APOIO_KEY = "siap_material_apoio_padrao";
+const STORAGE_TEXTO_OUTROS_KEY = "siap_texto_material_outros";
 
 interface StatusCalendarioSIAP {
     mesVisivel: string;
@@ -21,6 +25,13 @@ interface StatusCalendarioSIAP {
     diasJaLancados: string[];
     diasSemAulaNaPlanilha: string[];
 }
+
+const STATUS_CONTEUDO_VAZIO: StatusCalendarioConteudoSIAP = {
+    mesVisivel: "",
+    diasPlanejadosPendentes: [],
+    diasJaExecutados: [],
+    diasSemPlanejamento: [],
+};
 
 const Container = styled.div`
     padding: 10px;
@@ -103,7 +114,7 @@ const ButtonSec = styled.button`
 
 const TabsNav = styled.nav`
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 3px;
     background: #e2e8f0;
     padding: 3px;
@@ -115,7 +126,7 @@ const TabButton = styled.button<{ $active: boolean }>`
     background: ${(props) => (props.$active ? "#fff" : "transparent")};
     padding: 6px 2px;
     border-radius: 6px;
-    font-size: 10.5px;
+    font-size: 9.5px;
     font-weight: 600;
     color: ${(props) => (props.$active ? "#0f172a" : "#475569")};
     box-shadow: ${(props) => (props.$active ? "0 1px 3px rgba(0, 0, 0, 0.1)" : "none")};
@@ -182,17 +193,31 @@ function App() {
     const [mostrarConfig, setMostrarConfig] = useState(false);
     const [modoSimulado, setModoSimulado] = useState(false);
 
+    // Estado da Validação Automatizada de Aulas (ConteudoProgramaticoEdicao.aspx)
+    const [contextoConteudo, setContextoConteudo] = useState<ContextoConteudoSIAP | null>(null);
+    const [statusCalendarioConteudo, setStatusCalendarioConteudo] = useState<StatusCalendarioConteudoSIAP>(STATUS_CONTEUDO_VAZIO);
+    const [materialApoio, setMaterialApoio] = useState<MaterialApoioOpcao>("Nenhum material de apoio utilizado");
+    const [textoMaterialOutros, setTextoMaterialOutros] = useState<string>(TEXTO_PADRAO_OUTROS_MATERIAL);
+    const [dataAlvoConteudo, setDataAlvoConteudo] = useState<string>("");
+    const [modoLoteConteudo, setModoLoteConteudo] = useState<boolean>(false);
+    const [delayConteudoSegundos, setDelayConteudoSegundos] = useState<number>(2);
+    const [executandoConteudo, setExecutandoConteudo] = useState<boolean>(false);
+    const [progressoConteudo, setProgressoConteudo] = useState<ProgressoValidacaoLote | null>(null);
+
     const [turmaPresencaSel, setTurmaPresencaSel] = useState("");
     const [diaPresencaSel, setDiaPresencaSel] = useState("");
     const [loteVisualizado, setLoteVisualizado] = useState<LoteFrequenciaDia | null>(null);
     const [carregandoLote, setCarregandoLote] = useState(false);
 
     const executandoRef = useRef(false);
+    const executandoConteudoRef = useRef(false);
+    const cancelarConteudoRef = useRef(false);
     const ultimaAssinaturaRef = useRef("");
     const resumoPlanilhaRef = useRef<TurmaPlanilhaResumo[]>([]);
     const modoSimuladoRef = useRef(false);
 
     executandoRef.current = executando;
+    executandoConteudoRef.current = executandoConteudo;
     resumoPlanilhaRef.current = resumoPlanilha;
     modoSimuladoRef.current = modoSimulado;
 
@@ -210,6 +235,156 @@ function App() {
         if (!res?.ok) throw new Error(res?.erro || "Erro ao comunicar com o SIAP.");
         return res.dados;
     }
+
+    async function inspecionarCalendarioConteudoSeguro(): Promise<StatusCalendarioConteudoSIAP> {
+        try {
+            const st = await enviarAbaAtiva<StatusCalendarioConteudoSIAP>("INSPECIONAR_CALENDARIO_CONTEUDO_SIAP");
+            const normalizado = st || STATUS_CONTEUDO_VAZIO;
+            setStatusCalendarioConteudo(normalizado);
+            return normalizado;
+        } catch {
+            setStatusCalendarioConteudo(STATUS_CONTEUDO_VAZIO);
+            return STATUS_CONTEUDO_VAZIO;
+        }
+    }
+
+    async function sincronizarContextoConteudo(preservarDataAlvo = false): Promise<void> {
+        try {
+            const ctx = await enviarAbaAtiva<ContextoConteudoSIAP>("LER_CONTEXTO_CONTEUDO_SIAP");
+            setContextoConteudo(ctx);
+            if (ctx.emTelaConteudo) {
+                const st = await inspecionarCalendarioConteudoSeguro();
+                if (!preservarDataAlvo) {
+                    if (ctx.dataSelecionada) {
+                        setDataAlvoConteudo(ctx.dataSelecionada);
+                    } else if (st.diasPlanejadosPendentes.length > 0) {
+                        setDataAlvoConteudo(st.diasPlanejadosPendentes[0]);
+                    }
+                }
+            } else {
+                setStatusCalendarioConteudo(STATUS_CONTEUDO_VAZIO);
+            }
+        } catch {
+            setContextoConteudo(null);
+            setStatusCalendarioConteudo(STATUS_CONTEUDO_VAZIO);
+        }
+    }
+
+    const handleChangeMaterialApoio = async (novoMaterial: MaterialApoioOpcao) => {
+        setMaterialApoio(novoMaterial);
+        await chrome.storage.local.set({ [STORAGE_MATERIAL_APOIO_KEY]: novoMaterial }).catch(() => {});
+    };
+
+    const handleChangeTextoMaterialOutros = async (novoTexto: string) => {
+        const cortado = String(novoTexto || "").slice(0, LIMITE_TEXTO_OUTROS_MATERIAL);
+        setTextoMaterialOutros(cortado);
+        await chrome.storage.local.set({ [STORAGE_TEXTO_OUTROS_KEY]: cortado }).catch(() => {});
+    };
+
+    const handleSelecionarModoLoteConteudo = (lote: boolean) => {
+        setModoLoteConteudo(lote);
+        setProgressoConteudo(null);
+    };
+
+    const handleCancelarValidacaoConteudo = () => {
+        cancelarConteudoRef.current = true;
+        addLog("🛑 Cancelamento solicitado. Interrompendo validação de aulas...");
+    };
+
+    const executarValidacaoAulas = async () => {
+        if (executandoConteudoRef.current) return;
+
+        cancelarConteudoRef.current = false;
+        setExecutandoConteudo(true);
+        executandoConteudoRef.current = true;
+        setProgressoConteudo(null);
+
+        try {
+            const ctxAtual = await enviarAbaAtiva<ContextoConteudoSIAP>("LER_CONTEXTO_CONTEUDO_SIAP");
+            setContextoConteudo(ctxAtual);
+
+            if (!ctxAtual.emTelaConteudo) {
+                addLog("BLOQUEADO: Abra a tela de Conteúdo Programático no SIAP.");
+                return;
+            }
+
+            const statusAtual = await inspecionarCalendarioConteudoSeguro();
+            const filaEstatica = modoLoteConteudo ? [...statusAtual.diasPlanejadosPendentes] : [dataAlvoConteudo || ctxAtual.dataSelecionada].filter(Boolean);
+
+            if (modoLoteConteudo && filaEstatica.length === 0) {
+                addLog("ℹ️ Nenhum dia pendente de validação com planejamento encontrado no mês atual.");
+                return;
+            }
+
+            if (!modoLoteConteudo && filaEstatica.length === 0) {
+                addLog("BLOQUEADO: Nenhuma data selecionada para validar.");
+                return;
+            }
+
+            let totalValidados = 0;
+            let totalPulados = 0;
+
+            for (let i = 0; i < filaEstatica.length; i++) {
+                if (cancelarConteudoRef.current) {
+                    addLog("⏹️ Execução interrompida pelo usuário.");
+                    break;
+                }
+
+                const diaDaFila = filaEstatica[i];
+                setDataAlvoConteudo(diaDaFila);
+                setProgressoConteudo({
+                    atual: i + 1,
+                    total: filaEstatica.length,
+                    diaAtual: diaDaFila,
+                    concluido: false,
+                    validados: totalValidados,
+                    pulados: totalPulados,
+                });
+
+                addLog(`📘 Validando aula (${i + 1}/${filaEstatica.length}): ${diaDaFila} — Material: "${materialApoio}"...`);
+
+                const resultado = await enviarAbaAtiva<ResultadoValidacaoAulaSIAP>("VALIDAR_AULA_CONTEUDO_SIAP", {
+                    dataAlvo: diaDaFila,
+                    materialApoio,
+                    textoMaterialOutros,
+                });
+
+                if (resultado.ok) {
+                    totalValidados += 1;
+                    addLog(`✅ ${diaDaFila} validado (${resultado.aulasValidadas} aula(s), ${resultado.itensConteudoExecutados} item(ns)).`);
+                } else if (resultado.pulado || resultado.motivo === DIA_NAO_PLANEJADO_MOTIVO) {
+                    totalPulados += 1;
+                    addLog(`⏭️ ${diaDaFila} pulado (dia sem planejamento).`);
+                } else {
+                    throw new Error(resultado.motivo || `Falha ao validar o dia ${diaDaFila}.`);
+                }
+
+                setProgressoConteudo({
+                    atual: i + 1,
+                    total: filaEstatica.length,
+                    diaAtual: diaDaFila,
+                    concluido: i + 1 === filaEstatica.length,
+                    validados: totalValidados,
+                    pulados: totalPulados,
+                });
+
+                if (modoLoteConteudo && i < filaEstatica.length - 1 && !cancelarConteudoRef.current) {
+                    const esperaMs = Math.max(1, Math.min(15, delayConteudoSegundos)) * 1000;
+                    await new Promise((r) => setTimeout(r, esperaMs));
+                }
+            }
+
+            await sincronizarContextoConteudo(false);
+            addLog(`🏁 Concluído: ${totalValidados} dia(s) validado(s), ${totalPulados} pulado(s) sem planejamento.`);
+        } catch (err: any) {
+            addLog(`ERRO na validação de aulas: ${err.message}`);
+            await sincronizarContextoConteudo(true);
+        } finally {
+            setExecutandoConteudo(false);
+            executandoConteudoRef.current = false;
+            cancelarConteudoRef.current = false;
+        }
+    };
 
     async function inspecionarCalendarioNoSIAP(datas: string[]): Promise<StatusCalendarioSIAP> {
         if (datas.length === 0) {
@@ -421,15 +596,34 @@ function App() {
             addLog("Aviso SIAP: Abra a tela de Frequência no SIAP e clique em Atualizar.");
         }
 
+        await sincronizarContextoConteudo(false);
         await resolverDiasDaTurma(turmaDetectada, dataDetectada, listaResumo, forcarRefresh, simAtivo);
     };
 
     useEffect(() => {
         SheetsService.getApiUrl().then((url) => setApiUrl(url));
+        chrome.storage.local
+            .get([STORAGE_MATERIAL_APOIO_KEY, STORAGE_TEXTO_OUTROS_KEY])
+            .then((salvos) => {
+                if (salvos[STORAGE_MATERIAL_APOIO_KEY]) {
+                    setMaterialApoio(salvos[STORAGE_MATERIAL_APOIO_KEY] as MaterialApoioOpcao);
+                }
+                if (typeof salvos[STORAGE_TEXTO_OUTROS_KEY] === "string") {
+                    setTextoMaterialOutros(salvos[STORAGE_TEXTO_OUTROS_KEY].slice(0, LIMITE_TEXTO_OUTROS_MATERIAL));
+                }
+            })
+            .catch(() => {});
+
         sincronizarTudo(false);
 
         const intervalId = window.setInterval(async () => {
-            if (executandoRef.current) return;
+            if (executandoRef.current || executandoConteudoRef.current) return;
+
+            try {
+                await sincronizarContextoConteudo(false);
+            } catch {
+                // Ignora falhas momentâneas fora da tela de conteúdo
+            }
 
             try {
                 const ctx = await enviarAbaAtiva<ContextoPaginaSIAP>("LER_CONTEXTO_SIAP");
@@ -448,7 +642,7 @@ function App() {
 
                     if (!ctx.emTelaFrequencia) {
                         if (estavaNaFreq) {
-                            addLog("⏸️ Você saiu da tela de Frequência do SIAP. Preenchimento bloqueado.");
+                            addLog("⏸️ Você saiu da tela de Frequência do SIAP. Preenchimento de frequência bloqueado.");
                         }
                         setDiasDisponiveis([]);
                         setDiasForaDoMesSIAP([]);
@@ -581,97 +775,114 @@ function App() {
 
         if (modoSequencial && fila.length === 0) {
             if (statusAgora.diasForaDoMesAtual.length > 0) {
-                addLog(`📅 Nenhum dia pendente no mês atual. Há ${statusAgora.diasForaDoMesAtual.length} dia(s) pendente(s) em outro mês (${statusAgora.diasForaDoMesAtual.join(", ")}). Troque o mês no calendário do SIAP.`);
+                addLog(`📅 Nenhum dia pendente no mês atual. Há ${statusAgora.diasForaDoMesAtual.length} dia(s) pendente(s) em outro mês (${statusAgora.diasForaDoMesAtual.join(", ")}). Troque o mês no calendário do SIAP para lançá-los.`);
             } else {
-                addLog("✅ Todos os dias com aula desta matéria já estão lançados no SIAP!");
+                addLog("ℹ️ Nenhum dia pendente com aula neste mês.");
             }
             return;
         }
 
         setExecutando(true);
         executandoRef.current = true;
-        const deveSalvarCadaDia = modoSequencial || autoSave;
-        const turmaAlvo = contexto?.turma || turmaPresencaSel || "1A AGRO (Simulado)";
-
-        if (modoSequencial) {
-            if (statusAgora.diasForaDoMesAtual.length > 0) {
-                addLog(`📅 Executando ${fila.length} dia(s) do mês atual. Outros ${statusAgora.diasForaDoMesAtual.length} dia(s) aguardam troca de mês no calendário (${statusAgora.diasForaDoMesAtual.join(", ")}).`);
-            }
-            if (statusAgora.diasJaLancados.length > 0) {
-                addLog(`⏭️ Pulando ${statusAgora.diasJaLancados.length} dia(s) já lançado(s) no SIAP.`);
-            }
-            if (statusAgora.diasSemAulaNaPlanilha.length > 0) {
-                addLog(`📅 Ignorando ${statusAgora.diasSemAulaNaPlanilha.length} dia(s) da planilha sem aula nesta matéria (${statusAgora.diasSemAulaNaPlanilha.join(", ")}).`);
-            }
-            setProgressoLote({
-                atual: 0,
-                total: fila.length,
-                diaAtual: fila[0] || "",
-                concluido: false,
-            });
-        }
+        setProgressoLote(null);
 
         try {
-            const lotesPreCarregados = new Map<string, LoteFrequenciaDia>();
-            for (const diaFila of fila) {
-                const resLote = await chrome.runtime.sendMessage({
-                    acao: "BUSCAR_LOTE_DIA",
-                    payload: {
-                        turmaId: turmaAlvo,
-                        data: diaFila,
-                        alunosFallbackSIAP: contexto?.alunosNaTela,
-                    },
-                });
-                if (!resLote?.ok) throw new Error(resLote?.erro || `Erro ao buscar dados de ${diaFila}`);
-                lotesPreCarregados.set(diaFila, resLote.dados as LoteFrequenciaDia);
-            }
+            const turmaParaBusca = modoSimulado && (!contexto?.turma || contexto.turma === "Não identificada") ? turmaPresencaSel || "1A AGRO (Simulado)" : contexto?.turma || turmaPresencaSel;
 
-            for (let i = 0; i < fila.length; i++) {
-                const dia = fila[i];
-                if (modoSequencial) {
-                    setProgressoLote({
-                        atual: i,
-                        total: fila.length,
-                        diaAtual: dia,
-                        concluido: false,
-                    });
-                }
-
-                addLog(`--- Dia ${i + 1} de ${fila.length}: ${dia} ---`);
-
-                await selecionarEAguardarDataNoSIAP(dia);
-
-                const lote = lotesPreCarregados.get(dia)!;
-                const res = await enviarAbaAtiva<{ preenchidos: number; aulasPreenchidas?: number; naoEncontrados: string[] }>("PREENCHER_DIA_SIAP", {
-                    alunos: lote.alunos,
-                    data: dia,
-                });
-
-                const infoAulas = res.aulasPreenchidas && res.aulasPreenchidas > 1 ? ` em ${res.aulasPreenchidas} aulas do dia` : "";
-                addLog(`${dia}: ${res.preenchidos} estudante(s) marcado(s)${infoAulas}.`);
-                if (res.naoEncontrados.length > 0) {
-                    addLog(`Ignorados (inativos/transferidos): ${res.naoEncontrados.join(", ")}`);
-                }
-
-                if (deveSalvarCadaDia) {
-                    await salvarEAguardarNoSIAP(dia);
-                }
-
-                if (modoSequencial) {
+            if (modoSequencial) {
+                for (let i = 0; i < fila.length; i++) {
+                    const diaDaFila = fila[i];
                     setProgressoLote({
                         atual: i + 1,
                         total: fila.length,
-                        diaAtual: dia,
+                        diaAtual: diaDaFila,
+                        concluido: false,
+                    });
+
+                    addLog(`⏳ Lote (${i + 1}/${fila.length}): buscando chamada de ${diaDaFila}...`);
+                    const resLote = await chrome.runtime.sendMessage({
+                        acao: "BUSCAR_LOTE_DIA",
+                        payload: {
+                            turmaId: turmaParaBusca,
+                            data: diaDaFila,
+                            forcarRefresh: false,
+                            alunosFallbackSIAP: contexto?.alunosNaTela,
+                        },
+                    });
+                    if (!resLote?.ok) {
+                        throw new Error(resLote?.erro || `Falha ao ler chamada de ${diaDaFila}`);
+                    }
+                    const loteDia = resLote.dados as LoteFrequenciaDia;
+
+                    if (!modoSimulado) {
+                        await selecionarEAguardarDataNoSIAP(diaDaFila);
+                        const resPreenchimento = await enviarAbaAtiva<{ preenchidos: number; aulasPreenchidas: number; naoEncontrados: string[] }>("PREENCHER_DIA_SIAP", {
+                            alunos: loteDia.alunos,
+                            data: diaDaFila,
+                        });
+                        if (resPreenchimento.naoEncontrados?.length > 0) {
+                            addLog(`⚠️ ${diaDaFila}: ${resPreenchimento.naoEncontrados.length} nome(s) da planilha não bateram com a lista do SIAP.`);
+                        }
+                        await salvarEAguardarNoSIAP(diaDaFila);
+                    } else {
+                        await new Promise((r) => setTimeout(r, 400));
+                        addLog(`🧪 [Simulado] ${diaDaFila} preenchido e salvo.`);
+                    }
+
+                    setProgressoLote({
+                        atual: i + 1,
+                        total: fila.length,
+                        diaAtual: diaDaFila,
                         concluido: i + 1 === fila.length,
                     });
+
+                    if (i < fila.length - 1) {
+                        const esperaMs = Math.max(1, Math.min(15, delaySegundos)) * 1000;
+                        await new Promise((r) => setTimeout(r, esperaMs));
+                    }
                 }
 
-                if (i < fila.length - 1) {
-                    addLog(`Pausa de ${delaySegundos}s antes do próximo dia...`);
-                    await new Promise((r) => setTimeout(r, delaySegundos * 1000));
-                }
+                addLog(`🎉 Lote sequencial concluído: ${fila.length} dia(s) lançado(s) e salvo(s)!`);
+                return;
             }
-            addLog(deveSalvarCadaDia ? "🎉 Tudo concluído e salvo no SIAP!" : "✅ Preenchido! Confira na tela e clique em Salvar no SIAP.");
+
+            addLog(`Buscando chamada de ${turmaParaBusca} no dia ${dataAlvo}...`);
+            const resLote = await chrome.runtime.sendMessage({
+                acao: "BUSCAR_LOTE_DIA",
+                payload: {
+                    turmaId: turmaParaBusca,
+                    data: dataAlvo,
+                    forcarRefresh: false,
+                    alunosFallbackSIAP: contexto?.alunosNaTela,
+                },
+            });
+            if (!resLote?.ok) {
+                throw new Error(resLote?.erro || "Falha ao obter lote da planilha.");
+            }
+            const lote = resLote.dados as LoteFrequenciaDia;
+
+            if (modoSimulado) {
+                addLog(`🧪 [Simulado] Dia ${dataAlvo}: ${lote.alunos.filter((a) => a.status === "FALTA").length} falta(s) simuladas.`);
+                return;
+            }
+
+            await selecionarEAguardarDataNoSIAP(dataAlvo);
+
+            const resPreenchimento = await enviarAbaAtiva<{ preenchidos: number; aulasPreenchidas: number; naoEncontrados: string[] }>("PREENCHER_DIA_SIAP", {
+                alunos: lote.alunos,
+                data: dataAlvo,
+            });
+
+            if (resPreenchimento.naoEncontrados?.length > 0) {
+                addLog(`⚠️ ${dataAlvo}: ${resPreenchimento.naoEncontrados.length} nome(s) da planilha não bateram com a lista do SIAP.`);
+            }
+
+            if (autoSave) {
+                await salvarEAguardarNoSIAP(dataAlvo);
+                return;
+            }
+
+            addLog("✅ Preenchido! Confira na tela e clique em Salvar no SIAP.");
         } catch (err: any) {
             addLog(`ERRO: ${err.message}`);
             setProgressoLote(null);
@@ -733,16 +944,19 @@ function App() {
             {aba !== "DEBUG" && (
                 <TabsNav>
                     <TabButton $active={aba === "LANCAR"} onClick={() => setAba("LANCAR")}>
-                        <Sparkles size={13} /> Lançar Presenças
+                        <Sparkles size={13} /> Presenças
+                    </TabButton>
+                    <TabButton $active={aba === "VALIDAR_AULAS"} onClick={() => setAba("VALIDAR_AULAS")}>
+                        <BookOpenCheck size={13} /> Validar Aulas
                     </TabButton>
                     <TabButton $active={aba === "TURMAS_SIAP"} onClick={() => setAba("TURMAS_SIAP")}>
-                        <GraduationCap size={13} /> Turmas (SIAP)
+                        <GraduationCap size={13} /> Turmas
                     </TabButton>
                     <TabButton $active={aba === "PLANILHA"} onClick={() => setAba("PLANILHA")}>
                         <Database size={13} /> Planilha ({resumoPlanilha.length})
                     </TabButton>
                     <TabButton $active={aba === "PRESENCAS"} onClick={() => setAba("PRESENCAS")}>
-                        <ClipboardList size={13} /> Conferir Chamada
+                        <ClipboardList size={13} /> Chamada
                     </TabButton>
                 </TabsNav>
             )}
@@ -750,6 +964,8 @@ function App() {
             {aba === "DEBUG" && <DebugTelemetriaPage onVoltar={() => setAba("LANCAR")} onLog={addLog} />}
 
             {aba === "LANCAR" && <LancarPresencasPage contexto={contexto} modoSimulado={modoSimulado} diasDisponiveis={diasDisponiveis} diasPendentes={diasPendentes} diasJaLancadosSIAP={diasJaLancadosSIAP} diasSemAulaSIAP={diasSemAulaSIAP} dataAlvo={dataAlvo} setDataAlvo={setDataAlvo} autoSave={autoSave} setAutoSave={setAutoSave} modoSequencial={modoSequencial} selecionarModo={selecionarModo} delaySegundos={delaySegundos} setDelaySegundos={setDelaySegundos} executando={executando} progressoLote={progressoLote} executar={executar} />}
+
+            {aba === "VALIDAR_AULAS" && <ValidarAulasPage contextoConteudo={contextoConteudo} statusCalendario={statusCalendarioConteudo} materialApoio={materialApoio} onChangeMaterialApoio={handleChangeMaterialApoio} textoMaterialOutros={textoMaterialOutros} onChangeTextoMaterialOutros={handleChangeTextoMaterialOutros} dataAlvo={dataAlvoConteudo} setDataAlvo={setDataAlvoConteudo} modoLote={modoLoteConteudo} onSelecionarModoLote={handleSelecionarModoLoteConteudo} delaySegundos={delayConteudoSegundos} setDelaySegundos={setDelayConteudoSegundos} executando={executandoConteudo} progresso={progressoConteudo} onExecutar={executarValidacaoAulas} onCancelar={handleCancelarValidacaoConteudo} />}
 
             {aba === "TURMAS_SIAP" && <TurmasSiapPage contexto={contexto} resumoPlanilha={resumoPlanilha} onRelerTela={() => sincronizarTudo(false)} onTrocarTurma={trocarTurmaNoSIAP} />}
 

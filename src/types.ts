@@ -34,6 +34,52 @@ export interface ContextoPaginaSIAP {
     [key: string]: any;
 }
 
+export const MATERIAIS_APOIO_SIAP = ["Revisa Goiás", "Ser Goiás/Desafio Crescer", "Goiás TEC", "Goiás English", "Conectando Palavras/Letrus", "Redação Nota 1000", "Outros", "Nenhum material de apoio utilizado"] as const;
+
+export type MaterialApoioOpcao = (typeof MATERIAIS_APOIO_SIAP)[number];
+
+export const LIMITE_TEXTO_OUTROS_MATERIAL = 50;
+export const TEXTO_PADRAO_OUTROS_MATERIAL = "Material desenvolvido pelo docente";
+export const DIA_NAO_PLANEJADO_MOTIVO = "DIA_NAO_PLANEJADO";
+
+export interface OpcaoAulaDiaSIAP {
+    value: string;
+    label: string;
+}
+
+export interface ContextoConteudoSIAP {
+    emTelaConteudo: boolean;
+    painelPronto: boolean;
+    turma: string;
+    componenteCurricular: string;
+    dataSelecionada: string;
+    mesCalendarioVisivel: string;
+    dataSelecionadaPlanejada: boolean;
+    dataSelecionadaExecutada: boolean;
+    quantidadeAulasDia: number;
+    aulasDoDia: OpcaoAulaDiaSIAP[];
+    qtdPlanejadosPendentes: number;
+    qtdConteudosRealizados: number;
+}
+
+export interface StatusCalendarioConteudoSIAP {
+    mesVisivel: string;
+    diasPlanejadosPendentes: string[];
+    diasJaExecutados: string[];
+    diasSemPlanejamento: string[];
+}
+
+export interface ResultadoValidacaoAulaSIAP {
+    ok: boolean;
+    pulado?: boolean;
+    motivo?: string;
+    data: string;
+    aulasValidadas: number;
+    itensConteudoExecutados: number;
+    materialAplicado?: string;
+    mensagemSIAP?: string;
+}
+
 export interface MensagemExtensao {
     acao: string;
     payload?: any;

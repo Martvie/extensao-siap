@@ -1,3 +1,4 @@
+import { inspecionarCalendarioConteudoSIAP, lerContextoConteudoSIAP, selecionarDataConteudoSIAP, validarDiaConteudoSIAP } from "./conteudo-programatico-siap";
 import { AlunoFrequencia, ContextoPaginaSIAP, EventoTelemetriaSIAP, MensagemExtensao, normalizarTexto, SessaoTelemetriaSIAP, SnapshotHtmlTelemetria, TurmaSIAPItem, validarDataNaoFutura } from "./types";
 
 function getInputVal(seletor: string): string {
@@ -193,95 +194,81 @@ function lerContextoSIAP(): ContextoPaginaSIAP {
     const turmaInput = getInputVal("#cphFuncionalidade_cphCampos_txtTurma");
     const composicaoInput = getInputVal("#cphFuncionalidade_cphCampos_txtComposicao");
     const disciplinaInput = getInputVal("#cphFuncionalidade_cphCampos_txtDisciplina");
-    const dataInput = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada");
-    const infoMes = obterMesAnoCalendarioVisivel();
-    const mesCalendarioVisivel = infoMes.rotulo || infoMes.mes;
+    const dataInput = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada") || getInputVal("#cphFuncionalidade_cphCampos_txtDataAula");
 
     const alunosAtivos = extrairAlunosAtivosDOM();
-    const containerControle = document.querySelector("#cphFuncionalidade_cphCampos_ControleFrequenciaAluno") || document.querySelector(".listaDeAlunos");
+    const alunosNaTela = alunosAtivos.map((a) => a.nome);
 
-    const emTelaFrequencia = Boolean(containerControle && (alunosAtivos.length > 0 || turmaInput));
+    const containersFrequencia = Array.from(document.querySelectorAll<HTMLElement>(".listaDeFrequencias"));
+    const gradePronta = containersFrequencia.some((el) => el.getAttribute("data-obsoleta") !== "true" && el.querySelectorAll(".itens .item").length > 0);
+    const emTelaFrequencia = Boolean(document.querySelector(".listaDeAlunos") || containersFrequencia.length > 0 || /Frequencia/i.test(window.location.href));
 
-    let turma = emTelaFrequencia && turmaInput ? turmaInput.replace(/[ªº]/g, "").replace(/\s+/g, "").toUpperCase() : "Não identificada";
-
-    const matchCurso = composicaoInput.match(/Técnico em\s+([A-Za-zÀ-ÿ\s]+)$/i);
-    if (turma !== "Não identificada" && matchCurso) {
-        const curso = matchCurso[1].trim().toUpperCase();
-        if (!turma.includes(curso)) {
-            turma = `${turma} ${curso}`;
-        }
-    }
-
-    const dataSelecionada = emTelaFrequencia ? dataInput : "";
-    const turmasDisponiveisNoSIAP = detectarTurmasNoSIAP(turma);
-
-    const colunasEspecificas = dataSelecionada ? document.querySelectorAll(`.listaDeFrequencias[data-data="${dataSelecionada}"]`) : [];
-    const qualquerColuna = document.querySelector(".listaDeFrequencias");
-    const colunaFrequenciaPronta = Boolean(emTelaFrequencia && (colunasEspecificas.length > 0 || (qualquerColuna && !qualquerColuna.getAttribute("data-data"))));
+    const turma = turmaInput || composicaoInput || "Não identificada";
+    const infoMes = obterMesAnoCalendarioVisivel();
+    const dataFuturaBloqueada = Boolean(dataInput && !validarDataNaoFutura(dataInput));
 
     return {
-        emTelaFrequencia,
         turma,
-        turmasDisponiveisNoSIAP,
-        componenteCurricular: disciplinaInput || "Não identificado",
-        dataSelecionada,
-        mesCalendarioVisivel,
-        colunaFrequenciaPronta,
-        quantidadeAulasDia: colunasEspecificas.length || 1,
-        dataFuturaBloqueada: dataSelecionada ? !validarDataNaoFutura(dataSelecionada) : false,
-        alunosNaTela: emTelaFrequencia ? alunosAtivos.map((a) => a.nome) : [],
+        dataSelecionada: dataInput,
+        dataFuturaBloqueada,
+        emTelaFrequencia,
+        colunaFrequenciaPronta: gradePronta,
+        componenteCurricular: disciplinaInput || composicaoInput || "",
+        mesCalendarioVisivel: infoMes.rotulo,
+        quantidadeAulasDia: containersFrequencia.length || 1,
+        alunosNaTela,
+        turmasDisponiveisNoSIAP: detectarTurmasNoSIAP(turma),
     };
 }
 
 function selecionarTurmaNoSIAP(turmaId: string): boolean {
+    const alvoNorm = normalizarTexto(turmaId);
     const selects = Array.from(document.querySelectorAll<HTMLSelectElement>("select"));
+
     for (const sel of selects) {
-        const opt = Array.from(sel.options).find((o) => o.value === turmaId || normalizarTexto(o.text) === normalizarTexto(turmaId));
-        if (opt) {
-            sel.value = opt.value;
-            sel.dispatchEvent(new Event("change", { bubbles: true }));
-            return true;
+        for (const opt of Array.from(sel.options)) {
+            if (normalizarTexto(opt.value) === alvoNorm || normalizarTexto(opt.text) === alvoNorm) {
+                sel.value = opt.value;
+                sel.dispatchEvent(new Event("change", { bubbles: true }));
+                return true;
+            }
         }
     }
+
+    const linhas = Array.from(document.querySelectorAll<HTMLElement>("table tbody tr"));
+    for (const tr of linhas) {
+        const txt = normalizarTexto(tr.textContent || "");
+        if (txt.includes(alvoNorm)) {
+            const link = tr.querySelector<HTMLElement>("a, button, input[type='submit'], input[type='button']");
+            if (link) {
+                link.click();
+                return true;
+            }
+        }
+    }
+
     return false;
 }
 
-function dispararTrocaMesNoSIAP(mesNumero: number): { jaEstavaNoMes: boolean } {
+function dispararTrocaMesNoSIAP(mes: number): { alterado: boolean } {
     const selMes = document.querySelector<HTMLSelectElement>("#selectMesCalendarioMensal");
-    if (!selMes) {
-        throw new Error("Seletor de mês (#selectMesCalendarioMensal) não encontrado no SIAP.");
-    }
-    const alvoStr = String(mesNumero);
-    if (selMes.value === alvoStr) {
-        return { jaEstavaNoMes: true };
-    }
-    const optExiste = Array.from(selMes.options).some((o) => o.value === alvoStr);
-    if (!optExiste) {
-        throw new Error(`Mês ${mesNumero} não disponível no calendário do SIAP.`);
-    }
-    selMes.value = alvoStr;
-    window.setTimeout(() => {
-        selMes.dispatchEvent(new Event("change", { bubbles: true }));
-    }, 50);
-    return { jaEstavaNoMes: false };
+    if (!selMes) return { alterado: false };
+    selMes.value = String(mes);
+    selMes.dispatchEvent(new Event("change", { bubbles: true }));
+    return { alterado: true };
 }
 
 function dispararTrocaDataNoSIAP(dataAlvo: string): { jaEstavaNaData: boolean; clicou: boolean } {
-    const dataAtual = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada");
-    const colunasAtuais = document.querySelectorAll(`.listaDeFrequencias[data-data="${dataAlvo}"]`);
-
-    if (dataAtual === dataAlvo && colunasAtuais.length > 0) {
+    const dataAtual = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada") || getInputVal("#cphFuncionalidade_cphCampos_txtDataAula");
+    if (dataAtual && dataAtual === dataAlvo) {
         return { jaEstavaNaData: true, clicou: false };
     }
 
-    const dataCanonica = formatarDataCalendarioSIAP(dataAlvo);
-    if (!dataCanonica) {
-        throw new Error(`Formato de data inválido: ${dataAlvo}`);
-    }
+    const canonica = formatarDataCalendarioSIAP(dataAlvo);
+    const celulaDia = canonica ? document.querySelector<HTMLElement>(`#cphFuncionalidade_cphCampos_CalendarioMensal td[data-canonica="${canonica}"]`) : null;
 
-    const celulaDia = document.querySelector<HTMLElement>(`#cphFuncionalidade_cphCampos_CalendarioMensal td[data-canonica="${dataCanonica}"]`);
     if (!celulaDia) {
-        throw new Error(`Dia ${dataAlvo} não está visível no calendário atual do SIAP. Selecione o mês correspondente no SIAP e tente novamente.`);
+        throw new Error(`Dia ${dataAlvo} não encontrado no mês visível do calendário. Selecione o mês correspondente no SIAP e tente novamente.`);
     }
 
     if (!isCelulaCalendarioComAula(celulaDia)) {
@@ -494,7 +481,7 @@ function dispararSalvarNoSIAP(): void {
 }
 
 // ============================================================================
-// MOTOR DE TELEMETRIA / DIAGNÓSTICO DE CAPTURA (DOM + REDE + SNAPSHOTS HTML)
+// MOTOR DE TELEMETRIA / DIAGNÓSTICO (DOM + REDE + SNAPSHOTS HTML)
 // ============================================================================
 
 const STORAGE_TELEMETRIA_KEY = "siap_telemetria_sessao_v1";
@@ -699,42 +686,45 @@ function instalarListenersTelemetria() {
                     removidos: m.removedNodes.length,
                     previewHtmlAdicionado: htmlAdicionado || undefined,
                 });
-            } else if (m.type === "attributes") {
-                resumoMutacoes.push({
-                    tipo: "attribute",
-                    alvo: seletor,
-                    atributo: m.attributeName,
-                    novoValor: m.attributeName ? alvo.getAttribute(m.attributeName) : null,
-                });
+            } else if (m.type === "attributes" && m.attributeName) {
+                const novoValor = (alvo as HTMLElement).getAttribute(m.attributeName) || "";
+                if (/data-ausente|class|style|disabled|value|data-planejado|data-executado/i.test(m.attributeName)) {
+                    resumoMutacoes.push({
+                        tipo: "attribute",
+                        alvo: seletor,
+                        atributo: m.attributeName,
+                        novoValor: novoValor.slice(0, 200),
+                    });
+                }
             }
         }
 
         if (resumoMutacoes.length > 0) {
-            registrarEventoTelemetria("DOM_MUTATION", resumoMutacoes[0].alvo, {
-                totalMutacoes: mutations.length,
+            registrarEventoTelemetria("DOM_MUTATION", resumoMutacoes[0]?.alvo || "document", {
+                totalMutacoes: resumoMutacoes.length,
                 amostra: resumoMutacoes.slice(0, 15),
             });
-        }
 
-        if (temMudancaEstruturalRelevante) {
-            if (timerSnapshotPosMutacao !== null) {
-                window.clearTimeout(timerSnapshotPosMutacao);
-            }
-            timerSnapshotPosMutacao = window.setTimeout(() => {
-                timerSnapshotPosMutacao = null;
-                if (telemetriaAtiva) {
-                    capturarSnapshotHtml("Atualização dinâmica do DOM (AJAX / UpdatePanel)");
+            if (temMudancaEstruturalRelevante) {
+                if (timerSnapshotPosMutacao !== null) {
+                    window.clearTimeout(timerSnapshotPosMutacao);
                 }
-            }, 900);
+                timerSnapshotPosMutacao = window.setTimeout(() => {
+                    timerSnapshotPosMutacao = null;
+                    capturarSnapshotHtml("Atualização dinâmica do DOM (AJAX / UpdatePanel)");
+                }, 700);
+            }
         }
     });
 
-    domObserverTelemetria.observe(document.body || document.documentElement, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["class", "style", "value", "checked", "disabled", "data-ausente", "data-executado", "data-data", "data-canonica"],
-    });
+    if (document.body) {
+        domObserverTelemetria.observe(document.body, {
+            childList: true,
+            attributes: true,
+            subtree: true,
+            attributeFilter: ["class", "style", "disabled", "data-ausente", "value", "data-planejado", "data-executado"],
+        });
+    }
 }
 
 function removerListenersTelemetria() {
@@ -756,7 +746,10 @@ function removerListenersTelemetria() {
 }
 
 async function iniciarTelemetria(): Promise<SessaoTelemetriaSIAP> {
-    telemetriaAtiva = true;
+    if (telemetriaAtiva && sessaoTelemetria) {
+        return sessaoTelemetria;
+    }
+
     telemetriaInicioPerf = performance.now();
     ultimoEventoPerf = telemetriaInicioPerf;
     seqEventoId = 0;
@@ -770,12 +763,15 @@ async function iniciarTelemetria(): Promise<SessaoTelemetriaSIAP> {
         snapshotsHtml: [],
     };
 
+    telemetriaAtiva = true;
     instalarListenersTelemetria();
+
     registrarEventoTelemetria("INICIO_GRAVACAO", window.location.href, {
-        titulo: document.title,
         userAgent: navigator.userAgent,
+        viewport: { width: window.innerWidth, height: window.innerHeight },
     });
-    capturarSnapshotHtml("Estado Inicial ao Clicar em Gravar");
+
+    capturarSnapshotHtml("Estado Inicial ao Iniciar Gravação");
     await persistirTelemetriaImediato();
     return sessaoTelemetria;
 }
@@ -785,16 +781,26 @@ async function pararTelemetria(): Promise<SessaoTelemetriaSIAP | null> {
         const stored = await chrome.storage.local.get(STORAGE_TELEMETRIA_KEY);
         sessaoTelemetria = (stored[STORAGE_TELEMETRIA_KEY] as SessaoTelemetriaSIAP) || null;
     }
-    if (!sessaoTelemetria) return null;
+
+    if (!sessaoTelemetria) {
+        telemetriaAtiva = false;
+        removerListenersTelemetria();
+        return null;
+    }
 
     if (telemetriaAtiva) {
         capturarSnapshotHtml("Estado Final ao Parar Gravação");
         const duracaoTotalMs = Math.round(performance.now() - telemetriaInicioPerf);
-        registrarEventoTelemetria("FIM_GRAVACAO", window.location.href, {
+        registrarEventoTelemetria(
+            "FIM_GRAVACAO",
+            window.location.href,
+            {
+                duracaoTotalMs,
+                totalEventos: sessaoTelemetria.eventos.length + 1,
+                totalSnapshots: sessaoTelemetria.snapshotsHtml.length,
+            },
             duracaoTotalMs,
-            totalEventos: sessaoTelemetria.eventos.length + 1,
-            totalSnapshots: sessaoTelemetria.snapshotsHtml.length,
-        });
+        );
         sessaoTelemetria.ativa = false;
         sessaoTelemetria.finalizadaEm = new Date().toISOString();
         sessaoTelemetria.duracaoTotalMs = duracaoTotalMs;
@@ -827,11 +833,39 @@ chrome.storage.local
     })
     .catch(() => {});
 
-chrome.runtime.onMessage.addListener((msg: MensagemExtensao | { acao: "INSPECIONAR_CALENDARIO_SIAP"; payload: { datas: string[] } } | { acao: "SELECIONAR_MES_SIAP"; payload: { mes: number } }, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg: MensagemExtensao | { acao: "INSPECIONAR_CALENDARIO_SIAP"; payload: { datas: string[] } } | { acao: "SELECIONAR_MES_SIAP"; payload: { mes: number } } | { acao: "SELECIONAR_DATA_CONTEUDO_SIAP"; payload: { data: string } } | { acao: "VALIDAR_AULA_CONTEUDO_SIAP"; payload: { dataAlvo?: string; materialApoio: any; textoMaterialOutros: string } }, _sender, sendResponse) => {
     try {
         if (msg.acao === "LER_CONTEXTO_SIAP") {
             sendResponse({ ok: true, dados: lerContextoSIAP() });
             return;
+        }
+
+        if (msg.acao === "LER_CONTEXTO_CONTEUDO_SIAP") {
+            sendResponse({ ok: true, dados: lerContextoConteudoSIAP() });
+            return;
+        }
+
+        if (msg.acao === "INSPECIONAR_CALENDARIO_CONTEUDO_SIAP") {
+            sendResponse({ ok: true, dados: inspecionarCalendarioConteudoSIAP() });
+            return;
+        }
+
+        if (msg.acao === "SELECIONAR_DATA_CONTEUDO_SIAP") {
+            selecionarDataConteudoSIAP(String(msg.payload?.data || ""))
+                .then((res) => sendResponse({ ok: true, dados: res }))
+                .catch((err: any) => sendResponse({ ok: false, erro: err?.message || "Erro ao selecionar data no conteúdo programático." }));
+            return true;
+        }
+
+        if (msg.acao === "VALIDAR_AULA_CONTEUDO_SIAP") {
+            validarDiaConteudoSIAP({
+                dataAlvo: msg.payload?.dataAlvo,
+                materialApoio: msg.payload?.materialApoio,
+                textoMaterialOutros: msg.payload?.textoMaterialOutros || "",
+            })
+                .then((res) => sendResponse({ ok: true, dados: res }))
+                .catch((err: any) => sendResponse({ ok: false, erro: err?.message || "Erro ao validar aula no SIAP." }));
+            return true;
         }
 
         if (msg.acao === "INSPECIONAR_CALENDARIO_SIAP") {
