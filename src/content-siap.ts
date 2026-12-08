@@ -1,9 +1,61 @@
 import { inspecionarCalendarioConteudoSIAP, lerContextoConteudoSIAP, selecionarDataConteudoSIAP, validarDiaConteudoSIAP } from "./conteudo-programatico-siap";
-import { AlunoFrequencia, ContextoPaginaSIAP, EventoTelemetriaSIAP, MensagemExtensao, normalizarTexto, SessaoTelemetriaSIAP, SnapshotHtmlTelemetria, TurmaSIAPItem, validarDataNaoFutura } from "./types";
+import { AlunoFrequencia, ContextoPaginaSIAP, EventoTelemetriaSIAP, MensagemExtensao, normalizarTexto, normalizarTurma, SessaoTelemetriaSIAP, SnapshotHtmlTelemetria, TurmaSIAPItem, validarDataNaoFutura } from "./types";
 
 function getInputVal(seletor: string): string {
     const el = document.querySelector<HTMLInputElement>(seletor);
     return (el?.value || "").trim();
+}
+
+function extrairSufixoCursoComposicao(composicao: string): string {
+    const textoLimpo = String(composicao || "").trim();
+    if (!textoLimpo) return "";
+
+    const semPrefixoCodigo = textoLimpo.replace(/^\d+\s*-\s*/, "");
+    const partesTecnico = semPrefixoCodigo.split(/(?:\u2013|\u2014|-)\s*T[eé]cnico(?:\s+(?:em|de|do|da|dos|das))?\s+/i);
+    const focoCurso = partesTecnico.length > 1 ? partesTecnico[partesTecnico.length - 1].trim() : semPrefixoCodigo;
+    const normCurso = normalizarTexto(focoCurso);
+
+    if (/\bAGRO(NEC|PECU)?\b/i.test(normCurso) || /\bAGRONEGOCIO\b/i.test(normCurso)) {
+        return "AGRO";
+    }
+    if (/\bMARKETING\b/i.test(normCurso) || /\bMKT\b/i.test(normCurso)) {
+        return "MARKETING";
+    }
+    if (/\bADMINISTRACAO\b/i.test(normCurso) || /\bADM\b/i.test(normCurso)) {
+        return "ADM";
+    }
+    if (/\bINFORMATICA\b/i.test(normCurso) || /\bINFO\b/i.test(normCurso)) {
+        return "INFO";
+    }
+
+    return focoCurso.toUpperCase();
+}
+
+function comporIdentificadorTurmaSIAP(turmaInput: string, composicaoInput: string): string {
+    const turmaLimpa = String(turmaInput || "").trim();
+    const composicaoLimpa = String(composicaoInput || "").trim();
+
+    if (!turmaLimpa && !composicaoLimpa) {
+        return "Não identificada";
+    }
+
+    if (!turmaLimpa) {
+        return composicaoLimpa;
+    }
+
+    const sufixoCurso = extrairSufixoCursoComposicao(composicaoLimpa);
+    if (!sufixoCurso) {
+        return turmaLimpa;
+    }
+
+    const turmaNorm = normalizarTurma(turmaLimpa);
+    const sufixoNorm = normalizarTurma(sufixoCurso);
+
+    if (sufixoNorm && turmaNorm.endsWith(sufixoNorm)) {
+        return turmaLimpa;
+    }
+
+    return `${turmaLimpa} ${sufixoCurso}`.trim();
 }
 
 function formatarDataCalendarioSIAP(dataStr: string): string {
@@ -203,7 +255,7 @@ function lerContextoSIAP(): ContextoPaginaSIAP {
     const gradePronta = containersFrequencia.some((el) => el.getAttribute("data-obsoleta") !== "true" && el.querySelectorAll(".itens .item").length > 0);
     const emTelaFrequencia = Boolean(document.querySelector(".listaDeAlunos") || containersFrequencia.length > 0 || /Frequencia/i.test(window.location.href));
 
-    const turma = turmaInput || composicaoInput || "Não identificada";
+    const turma = comporIdentificadorTurmaSIAP(turmaInput, composicaoInput);
     const infoMes = obterMesAnoCalendarioVisivel();
     const dataFuturaBloqueada = Boolean(dataInput && !validarDataNaoFutura(dataInput));
 
