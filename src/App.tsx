@@ -10,7 +10,7 @@ import { TurmasSiapPage } from "./pages/TurmasSiapPage";
 import { ProgressoValidacaoLote, ValidarAulasPage } from "./pages/ValidarAulasPage";
 import { SheetsService } from "./sheets-service";
 import { ButtonOutline, Card, GlobalStyle, Label } from "./styles/GlobalStyles";
-import { ContextoConteudoSIAP, ContextoPaginaSIAP, DIA_NAO_PLANEJADO_MOTIVO, LIMITE_TEXTO_OUTROS_MATERIAL, LoteFrequenciaDia, MaterialApoioOpcao, normalizarTurma, ResultadoValidacaoAulaSIAP, StatusCalendarioConteudoSIAP, TEXTO_PADRAO_OUTROS_MATERIAL, TurmaPlanilhaResumo, validarDataNaoFutura } from "./types";
+import { ContextoConteudoSIAP, ContextoPaginaSIAP, DIA_NAO_PLANEJADO_MOTIVO, encontrarTurmaNaPlanilha, LIMITE_TEXTO_OUTROS_MATERIAL, LoteFrequenciaDia, MaterialApoioOpcao, ResultadoValidacaoAulaSIAP, StatusCalendarioConteudoSIAP, TEXTO_PADRAO_OUTROS_MATERIAL, TurmaPlanilhaResumo, validarDataNaoFutura } from "./types";
 
 type AbaAtiva = "LANCAR" | "VALIDAR_AULAS" | "TURMAS_SIAP" | "PLANILHA" | "PRESENCAS" | "DEBUG";
 
@@ -181,6 +181,8 @@ function App() {
     const [diasJaLancadosSIAP, setDiasJaLancadosSIAP] = useState<string[]>([]);
     const [diasSemAulaSIAP, setDiasSemAulaSIAP] = useState<string[]>([]);
     const [resumoPlanilha, setResumoPlanilha] = useState<TurmaPlanilhaResumo[]>([]);
+    const [turmaNaoEncontradaNaPlanilha, setTurmaNaoEncontradaNaPlanilha] = useState(false);
+    const [turmaPlanilhaSelecionada, setTurmaPlanilhaSelecionada] = useState("");
     const [dataAlvo, setDataAlvo] = useState("");
     const [autoSave, setAutoSave] = useState(false);
     const [modoSequencial, setModoSequencial] = useState(false);
@@ -215,11 +217,13 @@ function App() {
     const ultimaAssinaturaRef = useRef("");
     const resumoPlanilhaRef = useRef<TurmaPlanilhaResumo[]>([]);
     const modoSimuladoRef = useRef(false);
+    const turmaPlanilhaSelecionadaRef = useRef("");
 
     executandoRef.current = executando;
     executandoConteudoRef.current = executandoConteudo;
     resumoPlanilhaRef.current = resumoPlanilha;
     modoSimuladoRef.current = modoSimulado;
+    turmaPlanilhaSelecionadaRef.current = turmaPlanilhaSelecionada;
 
     const urlBuildPadrao = SheetsService.getUrlPadraoBuild();
 
@@ -501,36 +505,60 @@ function App() {
         return [];
     };
 
-    const resolverDiasDaTurma = async (turmaId: string, dataTelaSIAP: string, listaResumoAtual: TurmaPlanilhaResumo[], forcarRefresh = false, isSim = modoSimuladoRef.current) => {
+    const limparEstadoDiasPlanilha = (dataTelaSIAP: string) => {
+        setDiasDisponiveis([]);
+        setDiasForaDoMesSIAP([]);
+        setDiasJaLancadosSIAP([]);
+        setDiasSemAulaSIAP([]);
+        if (dataTelaSIAP) setDataAlvo(dataTelaSIAP);
+    };
+
+    const resolverDiasDaTurma = async (turmaId: string, dataTelaSIAP: string, listaResumoAtual: TurmaPlanilhaResumo[], forcarRefresh = false, isSim = modoSimuladoRef.current, turmaManualOverride?: string) => {
         setProgressoLote(null);
 
         if (!isSim && (!turmaId || turmaId === "Não identificada")) {
-            setDiasDisponiveis([]);
-            setDiasForaDoMesSIAP([]);
-            setDiasJaLancadosSIAP([]);
-            setDiasSemAulaSIAP([]);
-            if (dataTelaSIAP) setDataAlvo(dataTelaSIAP);
+            setTurmaNaoEncontradaNaPlanilha(false);
+            setTurmaPlanilhaSelecionada("");
+            turmaPlanilhaSelecionadaRef.current = "";
+            limparEstadoDiasPlanilha(dataTelaSIAP);
             return;
         }
 
-        const alvo = isSim && (!turmaId || turmaId === "Não identificada") ? "1A AGRO (Simulado)" : turmaId;
-        const turmaNorm = normalizarTurma(alvo);
+        const alvo = isSim && (!turmaId || turmaId === "Não identificada") ? listaResumoAtual[0]?.turma || "1A AGRO (Simulado)" : turmaId;
 
-        const abaEmCache = listaResumoAtual.find((item) => {
-            const itemNorm = normalizarTurma(item.turma);
-            return itemNorm === turmaNorm || itemNorm.includes(turmaNorm) || turmaNorm.includes(itemNorm);
-        });
+        if (!isSim && listaResumoAtual.length === 0) {
+            setTurmaNaoEncontradaNaPlanilha(false);
+            limparEstadoDiasPlanilha(dataTelaSIAP);
+            return;
+        }
+
+        const abaCorrespondente = turmaManualOverride ? listaResumoAtual.find((item) => item.turma === turmaManualOverride) : encontrarTurmaNaPlanilha(alvo, listaResumoAtual);
+
+        if (!abaCorrespondente) {
+            setTurmaNaoEncontradaNaPlanilha(true);
+            setTurmaPlanilhaSelecionada("");
+            turmaPlanilhaSelecionadaRef.current = "";
+            limparEstadoDiasPlanilha(dataTelaSIAP);
+            addLog(`⚠️ Turma "${alvo}" não encontrada na planilha. Selecione a turma correspondente da planilha para lançar a frequência.`);
+            return;
+        }
+
+        setTurmaNaoEncontradaNaPlanilha(false);
+        setTurmaPlanilhaSelecionada(abaCorrespondente.turma);
+        turmaPlanilhaSelecionadaRef.current = abaCorrespondente.turma;
 
         let diasBrutos: string[] = [];
-        if (abaEmCache && !forcarRefresh) {
-            diasBrutos = abaEmCache.dias;
+        if (!forcarRefresh && abaCorrespondente.dias.length > 0) {
+            diasBrutos = abaCorrespondente.dias;
         } else {
             const resDias = await chrome.runtime.sendMessage({
                 acao: "BUSCAR_DIAS_DISPONIVEIS",
-                payload: { turmaId: alvo, forcarRefresh },
+                payload: { turmaId: abaCorrespondente.turma, forcarRefresh },
             });
             if (resDias?.ok) {
                 diasBrutos = resDias.dados as string[];
+            } else {
+                diasBrutos = abaCorrespondente.dias;
             }
         }
 
@@ -562,11 +590,25 @@ function App() {
         if (statusCalendario.diasSemAulaNaPlanilha.length > 0) detalhes.push(`${statusCalendario.diasSemAulaNaPlanilha.length} sem aula nesta matéria`);
 
         const sufixo = detalhes.length > 0 ? ` (${detalhes.join(", ")})` : "";
-        addLog(`Turma "${alvo}": ${validos.length} dia(s) na planilha${sufixo}.`);
+        addLog(`Turma "${abaCorrespondente.turma}": ${validos.length} dia(s) na planilha${sufixo}.`);
 
         if (statusCalendario.diasForaDoMesAtual.length > 0) {
             addLog(`📅 Atenção: ${statusCalendario.diasForaDoMesAtual.length} dia(s) da planilha estão em outro mês (${statusCalendario.diasForaDoMesAtual.join(", ")}). Troque o mês no calendário do SIAP para lançá-los.`);
         }
+    };
+
+    const handleSelecionarTurmaPlanilhaManual = async (novaTurmaPlanilha: string) => {
+        setTurmaPlanilhaSelecionada(novaTurmaPlanilha);
+        turmaPlanilhaSelecionadaRef.current = novaTurmaPlanilha;
+
+        if (!novaTurmaPlanilha) {
+            setTurmaNaoEncontradaNaPlanilha(true);
+            limparEstadoDiasPlanilha(contexto?.dataSelecionada || "");
+            return;
+        }
+
+        addLog(`Turma da planilha marcada manualmente: "${novaTurmaPlanilha}".`);
+        await resolverDiasDaTurma(contexto?.turma || novaTurmaPlanilha, contexto?.dataSelecionada || "", resumoPlanilhaRef.current, false, modoSimuladoRef.current, novaTurmaPlanilha);
     };
 
     const sincronizarTudo = async (forcarRefresh = false) => {
@@ -644,6 +686,9 @@ function App() {
                         if (estavaNaFreq) {
                             addLog("⏸️ Você saiu da tela de Frequência do SIAP. Preenchimento de frequência bloqueado.");
                         }
+                        setTurmaNaoEncontradaNaPlanilha(false);
+                        setTurmaPlanilhaSelecionada("");
+                        turmaPlanilhaSelecionadaRef.current = "";
                         setDiasDisponiveis([]);
                         setDiasForaDoMesSIAP([]);
                         setDiasJaLancadosSIAP([]);
@@ -727,6 +772,9 @@ function App() {
     };
 
     const aplicarDiaNoLancamento = (turmaPlanilha: string, dia: string) => {
+        setTurmaNaoEncontradaNaPlanilha(false);
+        setTurmaPlanilhaSelecionada(turmaPlanilha);
+        turmaPlanilhaSelecionadaRef.current = turmaPlanilha;
         setDataAlvo(dia);
         if (!diasDisponiveis.includes(dia)) {
             setDiasDisponiveis((prev) => [...prev, dia]);
@@ -740,6 +788,10 @@ function App() {
     const executar = async () => {
         if (!contexto?.emTelaFrequencia && !modoSimulado) {
             addLog("BLOQUEADO: Abra a tela de Frequência de uma turma no SIAP.");
+            return;
+        }
+        if (!modoSimulado && (turmaNaoEncontradaNaPlanilha || !turmaPlanilhaSelecionadaRef.current)) {
+            addLog("BLOQUEADO: Turma do SIAP não encontrada na planilha. Marque a turma da planilha antes de lançar.");
             return;
         }
         if (!modoSequencial && !diasDisponiveis.includes(dataAlvo)) {
@@ -787,7 +839,7 @@ function App() {
         setProgressoLote(null);
 
         try {
-            const turmaParaBusca = modoSimulado && (!contexto?.turma || contexto.turma === "Não identificada") ? turmaPresencaSel || "1A AGRO (Simulado)" : contexto?.turma || turmaPresencaSel;
+            const turmaParaBusca = modoSimulado && (!contexto?.turma || contexto.turma === "Não identificada") ? turmaPlanilhaSelecionadaRef.current || turmaPresencaSel || "1A AGRO (Simulado)" : turmaPlanilhaSelecionadaRef.current || contexto?.turma || turmaPresencaSel;
 
             if (modoSequencial) {
                 for (let i = 0; i < fila.length; i++) {
@@ -963,7 +1015,7 @@ function App() {
 
             {aba === "DEBUG" && <DebugTelemetriaPage onVoltar={() => setAba("LANCAR")} onLog={addLog} />}
 
-            {aba === "LANCAR" && <LancarPresencasPage contexto={contexto} modoSimulado={modoSimulado} diasDisponiveis={diasDisponiveis} diasPendentes={diasPendentes} diasJaLancadosSIAP={diasJaLancadosSIAP} diasSemAulaSIAP={diasSemAulaSIAP} dataAlvo={dataAlvo} setDataAlvo={setDataAlvo} autoSave={autoSave} setAutoSave={setAutoSave} modoSequencial={modoSequencial} selecionarModo={selecionarModo} delaySegundos={delaySegundos} setDelaySegundos={setDelaySegundos} executando={executando} progressoLote={progressoLote} executar={executar} />}
+            {aba === "LANCAR" && <LancarPresencasPage contexto={contexto} modoSimulado={modoSimulado} resumoPlanilha={resumoPlanilha} turmaNaoEncontradaNaPlanilha={turmaNaoEncontradaNaPlanilha} turmaPlanilhaSelecionada={turmaPlanilhaSelecionada} onSelecionarTurmaPlanilha={handleSelecionarTurmaPlanilhaManual} diasDisponiveis={diasDisponiveis} diasPendentes={diasPendentes} diasJaLancadosSIAP={diasJaLancadosSIAP} diasSemAulaSIAP={diasSemAulaSIAP} dataAlvo={dataAlvo} setDataAlvo={setDataAlvo} autoSave={autoSave} setAutoSave={setAutoSave} modoSequencial={modoSequencial} selecionarModo={selecionarModo} delaySegundos={delaySegundos} setDelaySegundos={setDelaySegundos} executando={executando} progressoLote={progressoLote} executar={executar} />}
 
             {aba === "VALIDAR_AULAS" && <ValidarAulasPage contextoConteudo={contextoConteudo} statusCalendario={statusCalendarioConteudo} materialApoio={materialApoio} onChangeMaterialApoio={handleChangeMaterialApoio} textoMaterialOutros={textoMaterialOutros} onChangeTextoMaterialOutros={handleChangeTextoMaterialOutros} dataAlvo={dataAlvoConteudo} setDataAlvo={setDataAlvoConteudo} modoLote={modoLoteConteudo} onSelecionarModoLote={handleSelecionarModoLoteConteudo} delaySegundos={delayConteudoSegundos} setDelaySegundos={setDelayConteudoSegundos} executando={executandoConteudo} progresso={progressoConteudo} onExecutar={executarValidacaoAulas} onCancelar={handleCancelarValidacaoConteudo} />}
 

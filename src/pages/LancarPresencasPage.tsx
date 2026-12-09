@@ -2,7 +2,7 @@ import { AlertCircle, Calendar, Layers, Play, ShieldAlert } from "lucide-react";
 import React from "react";
 import styled from "styled-components";
 import { Card, Label, Row } from "../styles/GlobalStyles";
-import { ContextoPaginaSIAP, validarDataNaoFutura } from "../types";
+import { ContextoPaginaSIAP, TurmaPlanilhaResumo, validarDataNaoFutura } from "../types";
 
 export interface ProgressoLote {
     atual: number;
@@ -14,6 +14,10 @@ export interface ProgressoLote {
 interface LancarPresencasPageProps {
     contexto: ContextoPaginaSIAP | null;
     modoSimulado: boolean;
+    resumoPlanilha: TurmaPlanilhaResumo[];
+    turmaNaoEncontradaNaPlanilha: boolean;
+    turmaPlanilhaSelecionada: string;
+    onSelecionarTurmaPlanilha: (turma: string) => void;
     diasDisponiveis: string[];
     diasPendentes: string[];
     diasJaLancadosSIAP: string[];
@@ -240,14 +244,15 @@ const ButtonPrimary = styled.button`
     }
 `;
 
-export const LancarPresencasPage: React.FC<LancarPresencasPageProps> = ({ contexto, modoSimulado, diasDisponiveis, diasPendentes, diasJaLancadosSIAP, diasSemAulaSIAP, dataAlvo, setDataAlvo, autoSave, setAutoSave, modoSequencial, selecionarModo, delaySegundos, setDelaySegundos, executando, progressoLote, executar }) => {
+export const LancarPresencasPage: React.FC<LancarPresencasPageProps> = ({ contexto, modoSimulado, resumoPlanilha, turmaNaoEncontradaNaPlanilha, turmaPlanilhaSelecionada, onSelecionarTurmaPlanilha, diasDisponiveis, diasPendentes, diasJaLancadosSIAP, diasSemAulaSIAP, dataAlvo, setDataAlvo, autoSave, setAutoSave, modoSequencial, selecionarModo, delaySegundos, setDelaySegundos, executando, progressoLote, executar }) => {
     const siapPronto = Boolean(contexto?.emTelaFrequencia && contexto.alunosNaTela.length > 0);
     const podeOperar = siapPronto || modoSimulado;
+    const semTurmaPlanilhaDefinida = !modoSimulado && (turmaNaoEncontradaNaPlanilha || !turmaPlanilhaSelecionada);
     const diaIndividualNaPlanilha = Boolean(dataAlvo && diasDisponiveis.includes(dataAlvo));
     const diaIndividualSemAula = Boolean(dataAlvo && diasSemAulaSIAP.includes(dataAlvo));
     const diaIndividualJaLancado = Boolean(dataAlvo && diasJaLancadosSIAP.includes(dataAlvo));
     const bloqueadoDataFutura = Boolean(contexto?.dataFuturaBloqueada || (dataAlvo && !validarDataNaoFutura(dataAlvo)));
-    const bloquearBotaoExecutar = executando || !podeOperar || bloqueadoDataFutura || diasDisponiveis.length === 0 || (modoSequencial && diasPendentes.length === 0) || (!modoSequencial && (!diaIndividualNaPlanilha || diaIndividualSemAula));
+    const bloquearBotaoExecutar = executando || !podeOperar || semTurmaPlanilhaDefinida || bloqueadoDataFutura || diasDisponiveis.length === 0 || (modoSequencial && diasPendentes.length === 0) || (!modoSequencial && (!diaIndividualNaPlanilha || diaIndividualSemAula));
 
     const percentualProgresso = progressoLote && progressoLote.total > 0 ? Math.round((progressoLote.atual / progressoLote.total) * 100) : 0;
 
@@ -260,10 +265,10 @@ export const LancarPresencasPage: React.FC<LancarPresencasPageProps> = ({ contex
                     <StatusSub>{siapPronto ? `${contexto?.alunosNaTela.length} ativos${contexto?.quantidadeAulasDia && contexto.quantidadeAulasDia > 1 ? ` • ${contexto.quantidadeAulasDia} aulas/dia` : ""}` : "Abra a Frequência"}</StatusSub>
                 </StatusBox>
 
-                <StatusBox $status={diasDisponiveis.length > 0 ? "ok" : "warn"}>
+                <StatusBox $status={!semTurmaPlanilhaDefinida && diasDisponiveis.length > 0 ? "ok" : "warn"}>
                     <StatusLabel>2. Planilha</StatusLabel>
-                    <StatusVal>{diasDisponiveis.length > 0 ? `${diasPendentes.length} pendente(s)` : "Nenhum dia"}</StatusVal>
-                    <StatusSub>{diasDisponiveis.length > 0 ? `${diasJaLancadosSIAP.length} lançado(s) • ${diasSemAulaSIAP.length} sem aula` : "Sem registros"}</StatusSub>
+                    <StatusVal>{semTurmaPlanilhaDefinida ? "Marque a turma" : diasDisponiveis.length > 0 ? `${diasPendentes.length} pendente(s)` : "Nenhum dia"}</StatusVal>
+                    <StatusSub>{semTurmaPlanilhaDefinida ? turmaPlanilhaSelecionada || "Não encontrada" : diasDisponiveis.length > 0 ? `${diasJaLancadosSIAP.length} lançado(s) • ${diasSemAulaSIAP.length} sem aula` : "Sem registros"}</StatusSub>
                 </StatusBox>
             </StatusGrid>
 
@@ -274,6 +279,29 @@ export const LancarPresencasPage: React.FC<LancarPresencasPageProps> = ({ contex
                         <strong>Preenchimento bloqueado:</strong> Abra no SIAP a tela <em>Diário Escolar → Frequência</em> da turma para liberar.
                     </div>
                 </GuideBox>
+            )}
+
+            {podeOperar && turmaNaoEncontradaNaPlanilha && (
+                <WarnInline>
+                    <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                    <div>
+                        <strong>Turma &ldquo;{contexto?.turma}&rdquo; não encontrada na planilha.</strong> Marque abaixo qual turma da planilha corresponde a esta frequência para continuar.
+                    </div>
+                </WarnInline>
+            )}
+
+            {podeOperar && resumoPlanilha.length > 0 && (
+                <Card>
+                    <Label style={{ marginBottom: 4 }}>Turma da planilha para frequência:</Label>
+                    <select value={turmaPlanilhaSelecionada} onChange={(e) => onSelecionarTurmaPlanilha(e.target.value)} disabled={executando}>
+                        <option value="">-- Marque a turma da planilha --</option>
+                        {resumoPlanilha.map((item) => (
+                            <option key={item.turma} value={item.turma}>
+                                {item.turma} ({item.dias.length} dia(s))
+                            </option>
+                        ))}
+                    </select>
+                </Card>
             )}
 
             {bloqueadoDataFutura && (
@@ -289,14 +317,14 @@ export const LancarPresencasPage: React.FC<LancarPresencasPageProps> = ({ contex
             <ControlsCard>
                 <Label>Como deseja lançar?</Label>
                 <ModeSelector>
-                    <ModeBtn type="button" $selected={!modoSequencial} disabled={executando || !podeOperar} onClick={() => selecionarModo(false)}>
+                    <ModeBtn type="button" $selected={!modoSequencial} disabled={executando || !podeOperar || semTurmaPlanilhaDefinida} onClick={() => selecionarModo(false)}>
                         <ModeTitle>
                             <Calendar size={12} /> Apenas 1 Dia
                         </ModeTitle>
                         <ModeDesc>Preenche a data escolhida.</ModeDesc>
                     </ModeBtn>
 
-                    <ModeBtn type="button" $selected={modoSequencial} disabled={executando || !podeOperar || diasPendentes.length === 0} onClick={() => selecionarModo(true)}>
+                    <ModeBtn type="button" $selected={modoSequencial} disabled={executando || !podeOperar || semTurmaPlanilhaDefinida || diasPendentes.length === 0} onClick={() => selecionarModo(true)}>
                         <ModeTitle>
                             <Layers size={12} /> Pendentes ({diasPendentes.length})
                         </ModeTitle>
@@ -308,7 +336,7 @@ export const LancarPresencasPage: React.FC<LancarPresencasPageProps> = ({ contex
                     <>
                         <div>
                             <Label style={{ marginBottom: 4 }}>Dia selecionado:</Label>
-                            <select value={dataAlvo} onChange={(e) => setDataAlvo(e.target.value)} disabled={executando || !podeOperar}>
+                            <select value={dataAlvo} onChange={(e) => setDataAlvo(e.target.value)} disabled={executando || !podeOperar || semTurmaPlanilhaDefinida}>
                                 {contexto?.dataSelecionada && !diasDisponiveis.includes(contexto.dataSelecionada) && <option value={contexto.dataSelecionada}>{contexto.dataSelecionada} (No SIAP — Não está na planilha)</option>}
                                 {diasDisponiveis.map((d) => {
                                     const jaLancado = diasJaLancadosSIAP.includes(d);
@@ -322,7 +350,7 @@ export const LancarPresencasPage: React.FC<LancarPresencasPageProps> = ({ contex
                             </select>
                         </div>
 
-                        {podeOperar && dataAlvo && !diaIndividualNaPlanilha && (
+                        {podeOperar && !semTurmaPlanilhaDefinida && dataAlvo && !diaIndividualNaPlanilha && (
                             <WarnInline>
                                 <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
                                 <div>
@@ -331,7 +359,7 @@ export const LancarPresencasPage: React.FC<LancarPresencasPageProps> = ({ contex
                             </WarnInline>
                         )}
 
-                        {podeOperar && diaIndividualNaPlanilha && diaIndividualSemAula && (
+                        {podeOperar && !semTurmaPlanilhaDefinida && diaIndividualNaPlanilha && diaIndividualSemAula && (
                             <WarnInline>
                                 <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
                                 <div>
@@ -340,7 +368,7 @@ export const LancarPresencasPage: React.FC<LancarPresencasPageProps> = ({ contex
                             </WarnInline>
                         )}
 
-                        {podeOperar && diaIndividualNaPlanilha && !diaIndividualSemAula && diaIndividualJaLancado && (
+                        {podeOperar && !semTurmaPlanilhaDefinida && diaIndividualNaPlanilha && !diaIndividualSemAula && diaIndividualJaLancado && (
                             <GuideBox>
                                 <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
                                 <div>
@@ -350,7 +378,7 @@ export const LancarPresencasPage: React.FC<LancarPresencasPageProps> = ({ contex
                         )}
 
                         <SwitchLabel>
-                            <input type="checkbox" checked={autoSave} onChange={(e) => setAutoSave(e.target.checked)} disabled={executando || !podeOperar} />
+                            <input type="checkbox" checked={autoSave} onChange={(e) => setAutoSave(e.target.checked)} disabled={executando || !podeOperar || semTurmaPlanilhaDefinida} />
                             <span>Salvar automaticamente após marcar</span>
                         </SwitchLabel>
                     </>
@@ -387,7 +415,7 @@ export const LancarPresencasPage: React.FC<LancarPresencasPageProps> = ({ contex
 
                 <ButtonPrimary disabled={bloquearBotaoExecutar} onClick={executar}>
                     <Play size={15} />
-                    {executando ? (progressoLote ? `Lançando (${progressoLote.atual}/${progressoLote.total})...` : "Preenchendo no SIAP...") : !podeOperar ? "Abra a Frequência no SIAP" : modoSequencial ? (diasPendentes.length === 0 ? "Nenhum dia pendente com aula!" : `Lançar e Salvar Pendentes (${diasPendentes.length})`) : !diaIndividualNaPlanilha ? "Dia não está na planilha" : diaIndividualSemAula ? "Dia sem aula nesta matéria" : autoSave ? `Preencher e Salvar (${dataAlvo})` : `Preencher Dia (${dataAlvo})`}
+                    {executando ? (progressoLote ? `Lançando (${progressoLote.atual}/${progressoLote.total})...` : "Preenchendo no SIAP...") : !podeOperar ? "Abra a Frequência no SIAP" : semTurmaPlanilhaDefinida ? "Marque a turma da planilha" : modoSequencial ? (diasPendentes.length === 0 ? "Nenhum dia pendente com aula!" : `Lançar e Salvar Pendentes (${diasPendentes.length})`) : !diaIndividualNaPlanilha ? "Dia não está na planilha" : diaIndividualSemAula ? "Dia sem aula nesta matéria" : autoSave ? `Preencher e Salvar (${dataAlvo})` : `Preencher Dia (${dataAlvo})`}
                 </ButtonPrimary>
             </ControlsCard>
         </>

@@ -31,31 +31,58 @@ function extrairSufixoCursoComposicao(composicao: string): string {
     return focoCurso.toUpperCase();
 }
 
-function comporIdentificadorTurmaSIAP(turmaInput: string, composicaoInput: string): string {
-    const turmaLimpa = String(turmaInput || "").trim();
+function extrairTurmaFallbackDOM(serieInput: string, turnoInput: string): string {
+    const serieLimpa = String(serieInput || "").trim();
+    const turnoLimpo = String(turnoInput || "").trim();
+
+    // Tenta localizar código de turma (ex.: 1A, 2B, 3º C) em campos/rótulos de identificação
+    const rotulos = Array.from(document.querySelectorAll<HTMLElement>(".cabecalho-identificacao label, .cabecalho-identificacao span, .cabecalho-identificacao p"));
+    for (const el of rotulos) {
+        const txt = (el.textContent || "").trim();
+        if (/^turma$/i.test(txt)) {
+            const proximoValor = el.parentElement?.nextElementSibling?.querySelector<HTMLInputElement>("input")?.value?.trim() || el.parentElement?.nextElementSibling?.textContent?.trim() || "";
+            if (proximoValor && !/^turma$/i.test(proximoValor)) {
+                return proximoValor;
+            }
+        }
+    }
+
+    if (serieLimpa) {
+        const matchSerie = serieLimpa.match(/^([1-3])\s*[ªº]?\s*s[eé]rie/i);
+        if (matchSerie) {
+            const base = `${matchSerie[1]}ª SÉRIE`;
+            return turnoLimpo ? `${base} ${turnoLimpo}` : base;
+        }
+    }
+
+    return "";
+}
+
+function comporIdentificadorTurmaSIAP(turmaInput: string, composicaoInput: string, serieInput = "", turnoInput = ""): string {
+    const turmaEfetiva = String(turmaInput || "").trim() || extrairTurmaFallbackDOM(serieInput, turnoInput);
     const composicaoLimpa = String(composicaoInput || "").trim();
 
-    if (!turmaLimpa && !composicaoLimpa) {
+    if (!turmaEfetiva && !composicaoLimpa) {
         return "Não identificada";
     }
 
-    if (!turmaLimpa) {
+    if (!turmaEfetiva) {
         return composicaoLimpa;
     }
 
     const sufixoCurso = extrairSufixoCursoComposicao(composicaoLimpa);
     if (!sufixoCurso) {
-        return turmaLimpa;
+        return turmaEfetiva;
     }
 
-    const turmaNorm = normalizarTurma(turmaLimpa);
+    const turmaNorm = normalizarTurma(turmaEfetiva);
     const sufixoNorm = normalizarTurma(sufixoCurso);
 
     if (sufixoNorm && turmaNorm.endsWith(sufixoNorm)) {
-        return turmaLimpa;
+        return turmaEfetiva;
     }
 
-    return `${turmaLimpa} ${sufixoCurso}`.trim();
+    return `${turmaEfetiva} ${sufixoCurso}`.trim();
 }
 
 function formatarDataCalendarioSIAP(dataStr: string): string {
@@ -245,6 +272,8 @@ function extrairAlunosAtivosDOM(): { matricula: string; nome: string; ordem: num
 function lerContextoSIAP(): ContextoPaginaSIAP {
     const turmaInput = getInputVal("#cphFuncionalidade_cphCampos_txtTurma");
     const composicaoInput = getInputVal("#cphFuncionalidade_cphCampos_txtComposicao");
+    const serieInput = getInputVal("#cphFuncionalidade_cphCampos_txtSerie");
+    const turnoInput = getInputVal("#cphFuncionalidade_cphCampos_txtTurno");
     const disciplinaInput = getInputVal("#cphFuncionalidade_cphCampos_txtDisciplina");
     const dataInput = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada") || getInputVal("#cphFuncionalidade_cphCampos_txtDataAula");
 
@@ -255,12 +284,13 @@ function lerContextoSIAP(): ContextoPaginaSIAP {
     const gradePronta = containersFrequencia.some((el) => el.getAttribute("data-obsoleta") !== "true" && el.querySelectorAll(".itens .item").length > 0);
     const emTelaFrequencia = Boolean(document.querySelector(".listaDeAlunos") || containersFrequencia.length > 0 || /Frequencia/i.test(window.location.href));
 
-    const turma = comporIdentificadorTurmaSIAP(turmaInput, composicaoInput);
+    const turma = comporIdentificadorTurmaSIAP(turmaInput, composicaoInput, serieInput, turnoInput);
     const infoMes = obterMesAnoCalendarioVisivel();
     const dataFuturaBloqueada = Boolean(dataInput && !validarDataNaoFutura(dataInput));
 
     return {
         turma,
+        turmaBrutaSIAP: turmaInput || serieInput || composicaoInput || "",
         dataSelecionada: dataInput,
         dataFuturaBloqueada,
         emTelaFrequencia,

@@ -25,6 +25,7 @@ export interface TurmaSIAPItem {
 
 export interface ContextoPaginaSIAP {
     turma: string;
+    turmaBrutaSIAP?: string;
     dataSelecionada: string;
     dataFuturaBloqueada: boolean;
     emTelaFrequencia?: boolean;
@@ -138,6 +139,30 @@ export function normalizarTurma(nome: string): string {
         .replace(/\bINFORMATICA\b/g, "INFO")
         .replace(/\s+/g, "")
         .trim();
+}
+
+export function encontrarTurmaNaPlanilha<T extends { turma: string }>(turmaCandidata: string, listaPlanilha: T[]): T | undefined {
+    const alvoNorm = normalizarTurma(turmaCandidata);
+    if (!alvoNorm) return undefined;
+
+    // 1. Correspondência exata normalizada
+    const exata = listaPlanilha.find((item) => normalizarTurma(item.turma) === alvoNorm);
+    if (exata) return exata;
+
+    // 2. Correspondência segura por limite de palavra/token no texto normalizado (evita "1A" casar com "10A")
+    const tokensAlvo = normalizarTexto(turmaCandidata).split(" ").filter(Boolean);
+    if (tokensAlvo.length === 0) return undefined;
+
+    const candidatasPorToken = listaPlanilha.filter((item) => {
+        const tokensItem = new Set(normalizarTexto(item.turma).split(" ").filter(Boolean));
+        return tokensAlvo.every((tok) => tokensItem.has(tok));
+    });
+
+    if (candidatasPorToken.length === 1) {
+        return candidatasPorToken[0];
+    }
+
+    return undefined;
 }
 
 export function validarDataNaoFutura(dataStr: string): boolean {
