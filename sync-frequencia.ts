@@ -13,10 +13,13 @@ const PASTA_PDF = path.resolve(process.cwd(), "pdf");
 const WEBAPP_URL = (process.env.APPS_SCRIPT_WEBAPP_URL || "").trim();
 const SYNC_TOKEN = (process.env.APPS_SCRIPT_SYNC_TOKEN || "").trim();
 
+type StatusFrequencia = "P" | "F";
+type OrientacaoPagina = "portrait" | "landscape";
+
 interface RegistroAlunoPDF {
     ordem: number;
     nome: string;
-    presencasPorData: Record<string, "P" | "F">; // Ex: { "17/11/2026": "P" }
+    presencasPorData: Record<string, StatusFrequencia>;
 }
 
 interface RelatorioPDFExtraido {
@@ -33,6 +36,9 @@ interface TextItemPos {
     x: number;
     y: number;
     page: number;
+    pageWidth: number;
+    pageHeight: number;
+    orientacao: OrientacaoPagina;
 }
 
 interface RespostaWebApp {
@@ -62,7 +68,7 @@ const MESES_MAP: Record<string, string> = {
 };
 
 // ============================================================================
-// 1. LEITURA, TRIAGEM E PARSER POSICIONAL (X/Y) DOS PDFs DO SIAP
+// 1. LEITURA, TRIAGEM E PARSER POSICIONAL (RETRATO E PAISAGEM)
 // ============================================================================
 async function lerItensPosicionadosPDF(caminhoArquivo: string): Promise<TextItemPos[]> {
     const buffer = new Uint8Array(fs.readFileSync(caminhoArquivo));
@@ -72,6 +78,11 @@ async function lerItensPosicionadosPDF(caminhoArquivo: string): Promise<TextItem
 
     for (let p = 1; p <= pdf.numPages; p++) {
         const page = await pdf.getPage(p);
+        const viewport = page.getViewport({ scale: 1.0 });
+        const pageWidth = Math.round(viewport.width);
+        const pageHeight = Math.round(viewport.height);
+        const orientacao: OrientacaoPagina = pageWidth > pageHeight ? "landscape" : "portrait";
+
         const content = await page.getTextContent();
         for (const item of content.items as any[]) {
             const texto = (item.str || "").trim();
@@ -81,28 +92,38 @@ async function lerItensPosicionadosPDF(caminhoArquivo: string): Promise<TextItem
                 x: Math.round(item.transform[4]),
                 y: Math.round(item.transform[5]),
                 page: p,
+                pageWidth,
+                pageHeight,
+                orientacao,
             });
         }
     }
     return itens;
 }
 
-function validarEstruturaRelatorioFrequencia(textoPag1: string, itensPag1: TextItemPos[]): { ok: boolean; motivo?: string } {
-    if (!textoPag1 || itensPag1.length < 10) {
-        return { ok: false, motivo: "PDF vazio, escaneado como imagem ou sem camada de texto legível." };
-    }
-
-    const textoNorm = textoPag1
+function normalizarTexto(texto: string): string {
+    return texto
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .toLowerCase();
+}
 
-    // Verifica assinaturas semânticas flexíveis do Relatório de Frequência do SIAP
+function validarEstruturaRelatorioFrequencia(textoPag1: string, itensPag1: TextItemPos[]): { ok: boolean; motivo?: string } {
+    if (!textoPag1 || itensPag1.length < 10) {
+        return {
+            ok: false,
+            motivo: "PDF vazio, escaneado como imagem ou sem camada de texto legível.",
+        };
+    }
+
+    const textoNorm = normalizarTexto(textoPag1);
+    const larguraRef = itensPag1[0]?.pageWidth || 600;
+
     const temTituloFrequencia = /frequencia\s+diaria|acompanhamento\s+da\s+frequencia|controle\s+de\s+frequencia/.test(textoNorm);
     const temPeriodoAnalise = /periodo\s+de\s+analise\s*:/.test(textoNorm);
     const temCampoTurma = /turma\s*:/.test(textoNorm);
     const temColunaEstudante = itensPag1.some((i) => /estudante|aluno/i.test(i.str)) || /\bestudante\b/.test(textoNorm);
-    const temColunaChamada = itensPag1.some((i) => i.str === "Ch." && i.x < 90);
+    const temColunaChamada = itensPag1.some((i) => /^(ch\.?|ord\.?)$/i.test(i.str) && i.x < larguraRef * 0.35);
 
     const pontosAssinatura = [temTituloFrequencia, temPeriodoAnalise, temCampoTurma, temColunaEstudante, temColunaChamada].filter(Boolean).length;
 
@@ -114,6 +135,17 @@ function validarEstruturaRelatorioFrequencia(textoPag1: string, itensPag1: TextI
     }
 
     return { ok: true };
+}
+
+function extrairStatusNaColuna(itensLinha: TextItemPos[], xColuna: number, yReferencia: number, toleranciaX: number): StatusFrequencia {
+    const temFaltaOuJustificada = itensLinha.some((i) => {
+        const upper = i.str.toUpperCase();
+        const dentroColunaX = Math.abs(i.x - xColuna) <= toleranciaX;
+        const proximoLinhaY = Math.abs(i.y - yReferencia) <= 16;
+        return dentroColunaX && proximoLinhaY && (upper === "F" || upper === "FJ");
+    });
+
+    return temFaltaOuJustificada ? "F" : "P";
 }
 
 async function extrairDadosPDF(caminhoArquivo: string): Promise<ResultadoExtracaoPDF> {
@@ -152,7 +184,7 @@ async function extrairDadosPDF(caminhoArquivo: string): Promise<ResultadoExtraca
     }
 
     const turmaBase = matchTurma[1].toUpperCase();
-    const matchCurso = textoPag1.match(/Técnico em\s+([A-Za-zÀ-ÿ\s]+?)(?=\s+Composição:|\s+Série:|$)/i);
+    const matchCurso = textoPag1.match(/Técnico em\s+([A-Za-zÀ-ÿ\s]+?)(?=\s+Composição:|\s+Série:|\s+Turno:|$)/i);
     const cursoNome = matchCurso ? matchCurso[1].trim().toUpperCase() : "";
 
     const turmaIdentificada = cursoNome ? `${turmaBase} ${cursoNome}` : turmaBase;
@@ -160,12 +192,16 @@ async function extrairDadosPDF(caminhoArquivo: string): Promise<ResultadoExtraca
     const matchPeriodo = textoPag1.match(/Período de Análise:\s*(\d{2}\/\d{2}\/(\d{4}))/i);
     const anoReferencia = matchPeriodo ? matchPeriodo[2] : String(new Date().getFullYear());
 
+    const larguraPag1 = itensPag1[0]?.pageWidth || 600;
+    const toleranciaDiaX = Math.max(20, Math.round(larguraPag1 * 0.035));
+    const toleranciaDiaY = 30;
+
     const colunasDatas: { data: string; x: number }[] = [];
 
     for (const itemMes of itensPag1) {
-        const mesUpper = itemMes.str.toUpperCase();
+        const mesUpper = normalizarTexto(itemMes.str).toUpperCase();
         if (MESES_MAP[mesUpper]) {
-            const itemDia = itensPag1.find((i) => /^\d{1,2}$/.test(i.str) && Math.abs(i.x - itemMes.x) <= 15 && i.y > itemMes.y && i.y - itemMes.y <= 25);
+            const itemDia = itensPag1.find((i) => /^\d{1,2}$/.test(i.str) && Math.abs(i.x - itemMes.x) <= toleranciaDiaX && Math.abs(i.y - itemMes.y) <= toleranciaDiaY);
             if (itemDia) {
                 const diaPad = itemDia.str.padStart(2, "0");
                 const dataCompleta = `${diaPad}/${MESES_MAP[mesUpper]}/${anoReferencia}`;
@@ -178,7 +214,10 @@ async function extrairDadosPDF(caminhoArquivo: string): Promise<ResultadoExtraca
 
     colunasDatas.sort((a, b) => a.x - b.x);
     if (colunasDatas.length === 0 && matchPeriodo) {
-        colunasDatas.push({ data: matchPeriodo[1], x: 344 });
+        colunasDatas.push({
+            data: matchPeriodo[1],
+            x: Math.round(larguraPag1 * 0.55),
+        });
     }
 
     if (colunasDatas.length === 0) {
@@ -188,22 +227,35 @@ async function extrairDadosPDF(caminhoArquivo: string): Promise<ResultadoExtraca
         };
     }
 
-    const xMaxOrdem = 68;
-    const xMinNome = 70;
-    const xMaxNome = colunasDatas.length > 0 ? colunasDatas[0].x - 15 : 315;
-
     const alunosMap = new Map<number, RegistroAlunoPDF>();
     const maxPaginas = itens.length > 0 ? Math.max(...itens.map((i) => i.page)) : 1;
+    const diagnosticoPaginas: string[] = [];
 
     for (let p = 1; p <= maxPaginas; p++) {
         const itensPag = itens.filter((i) => i.page === p);
+        if (itensPag.length === 0) continue;
 
-        const headerCh = itensPag.find((i) => i.str === "Ch." && i.x < 80);
-        const headerEst = itensPag.find((i) => i.str.includes("Estudante"));
-        const yLimiteSuperior = headerCh ? headerCh.y - 8 : headerEst ? headerEst.y - 14 : 800;
+        const w = itensPag[0].pageWidth;
+        const h = itensPag[0].pageHeight;
 
-        const legendaItem = itensPag.find((i) => i.str.startsWith("Legenda"));
-        const yLimiteRodape = legendaItem ? legendaItem.y + 4 : 20;
+        const headerOrd = itensPag.find((i) => /^ord\.?$/i.test(i.str));
+        const headerCh = itensPag.find((i) => /^ch\.?$/i.test(i.str));
+        const headerEst = itensPag.find((i) => /estudante/i.test(i.str));
+
+        const xAncoraOrdem = headerOrd ? headerOrd.x : headerCh ? headerCh.x : Math.round(w * 0.08);
+
+        const xMinOrdem = Math.max(0, xAncoraOrdem - 28);
+        const xMaxOrdem = Math.min(headerEst ? headerEst.x - 3 : xAncoraOrdem + 28, xAncoraOrdem + 18);
+
+        const xMinNome = xMaxOrdem + 1;
+        const xMaxNome = colunasDatas.length > 0 ? Math.max(xMinNome + 50, colunasDatas[0].x - 6) : Math.round(w * 0.75);
+
+        const yHeaderTabela = headerOrd ? headerOrd.y : headerCh ? headerCh.y : headerEst ? headerEst.y : Math.round(h * 0.8);
+
+        const yLimiteSuperior = yHeaderTabela - 4;
+
+        const legendaItem = itensPag.find((i) => /^legenda/i.test(i.str));
+        const yLimiteRodape = legendaItem ? legendaItem.y + 4 : Math.round(h * 0.04);
 
         interface AncoraLinha {
             item: TextItemPos;
@@ -213,8 +265,8 @@ async function extrairDadosPDF(caminhoArquivo: string): Promise<ResultadoExtraca
 
         const ancorasOrdem: AncoraLinha[] = [];
         for (const item of itensPag) {
-            if (item.x >= 50 && item.x <= xMaxOrdem && item.y < yLimiteSuperior && item.y > yLimiteRodape) {
-                const matchOrdem = item.str.match(/^(\d{1,2})(?:\s+(.*))?$/);
+            if (item.x >= xMinOrdem && item.x <= xMaxOrdem && item.y < yLimiteSuperior && item.y > yLimiteRodape) {
+                const matchOrdem = item.str.match(/^(\d{1,3})(?:\s+(.*))?$/);
                 if (matchOrdem) {
                     ancorasOrdem.push({
                         item,
@@ -227,27 +279,32 @@ async function extrairDadosPDF(caminhoArquivo: string): Promise<ResultadoExtraca
 
         ancorasOrdem.sort((a, b) => b.item.y - a.item.y);
 
+        let descartadosPorNome = 0;
+        const toleranciaColunaX = Math.max(24, Math.round(w * 0.045));
+
         for (let idx = 0; idx < ancorasOrdem.length; idx++) {
             const ancoraAtual = ancorasOrdem[idx];
-            const yTopo = ancoraAtual.item.y + 12;
-            const yBase = idx + 1 < ancorasOrdem.length ? Math.max(ancorasOrdem[idx + 1].item.y + 12, yLimiteRodape) : yLimiteRodape;
+            const yTopo = ancoraAtual.item.y + 14;
+            const yBase = idx + 1 < ancorasOrdem.length ? Math.max(ancorasOrdem[idx + 1].item.y + 14, yLimiteRodape) : yLimiteRodape;
 
             const itensLinha = itensPag.filter((i) => i.y <= yTopo && i.y > yBase);
 
             const partesExtrasNome = itensLinha
-                .filter((i) => i.x >= xMinNome && i.x <= xMaxNome && !i.str.startsWith("Legenda") && !i.str.startsWith("Frequência Diária"))
+                .filter((i) => i.x >= xMinNome && i.x <= xMaxNome && !i.str.startsWith("Legenda") && !i.str.startsWith("Frequência Diária") && !/^\d{1,2}$/.test(i.str) && !MESES_MAP[normalizarTexto(i.str).toUpperCase()])
                 .sort((a, b) => b.y - a.y || a.x - b.x)
                 .map((i) => i.str);
 
             const todasPartes = [...(ancoraAtual.nomeInline ? [ancoraAtual.nomeInline] : []), ...partesExtrasNome];
 
             const nomeCompleto = todasPartes.join(" ").replace(/\s+/g, " ").trim();
-            if (!nomeCompleto || nomeCompleto.length < 3) continue;
+            if (!nomeCompleto || nomeCompleto.length < 3) {
+                descartadosPorNome++;
+                continue;
+            }
 
-            const presencasPorData: Record<string, "P" | "F"> = {};
+            const presencasPorData: Record<string, StatusFrequencia> = {};
             for (const col of colunasDatas) {
-                const temFalta = itensLinha.some((i) => i.str.toUpperCase() === "F" && Math.abs(i.x - col.x) <= 20);
-                presencasPorData[col.data] = temFalta ? "F" : "P";
+                presencasPorData[col.data] = extrairStatusNaColuna(itensLinha, col.x, ancoraAtual.item.y, toleranciaColunaX);
             }
 
             alunosMap.set(ancoraAtual.ordem, {
@@ -256,13 +313,23 @@ async function extrairDadosPDF(caminhoArquivo: string): Promise<ResultadoExtraca
                 presencasPorData,
             });
         }
+
+        if (alunosMap.size === 0) {
+            const amostraEsquerda = itensPag
+                .filter((i) => i.x < w * 0.35 && i.y < yLimiteSuperior && i.y > yLimiteRodape)
+                .slice(0, 6)
+                .map((i) => `"${i.str}"(x:${i.x},y:${i.y})`)
+                .join(", ");
+            diagnosticoPaginas.push(`p${p}[${itensPag[0].orientacao} ${w}x${h}, ancoraOrdX:${xAncoraOrdem}, ySup:${yLimiteSuperior}, xNome:${xMinNome}..${xMaxNome}, achados:${ancorasOrdem.length}, semNome:${descartadosPorNome}]: ${amostraEsquerda || "sem itens"}`);
+        }
     }
 
     const alunosExtraidos = Array.from(alunosMap.values()).sort((a, b) => a.ordem - b.ordem);
     if (alunosExtraidos.length === 0) {
+        const detalhe = diagnosticoPaginas.length > 0 ? ` | Detalhes: ${diagnosticoPaginas.join(" ; ")}` : "";
         return {
             valido: false,
-            motivo: "Nenhum estudante foi extraído da grade do PDF (layout fora do padrão de chamada).",
+            motivo: `Nenhum estudante foi extraído da grade do PDF (layout fora do padrão de chamada)${detalhe}.`,
         };
     }
 
