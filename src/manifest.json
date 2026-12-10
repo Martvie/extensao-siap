@@ -3,17 +3,8 @@
     "name": "SIAP - Sincronizador de Frequência",
     "version": "2026.12.6.1",
     "description": "Automação de frequência entre Google Sheets e SIAP.",
-    "permissions": [
-        "storage",
-        "sidePanel",
-        "activeTab",
-        "scripting"
-    ],
-    "host_permissions": [
-        "https://script.google.com/*",
-        "https://script.googleusercontent.com/*",
-        "https://siap.educacao.go.gov.br/*"
-    ],
+    "permissions": ["storage", "sidePanel", "activeTab", "scripting"],
+    "host_permissions": ["https://script.google.com/*", "https://script.googleusercontent.com/*", "https://siap.educacao.go.gov.br/*"],
     "background": {
         "service_worker": "src/background.ts",
         "type": "module"
@@ -26,12 +17,8 @@
     },
     "content_scripts": [
         {
-            "matches": [
-                "https://siap.educacao.go.gov.br/*"
-            ],
-            "js": [
-                "src/content-siap.ts"
-            ],
+            "matches": ["https://siap.educacao.go.gov.br/*"],
+            "js": ["src/content-siap.ts"],
             "run_at": "document_idle"
         }
     ]
