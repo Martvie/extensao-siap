@@ -1,12 +1,33 @@
 import { ContextoConteudoSIAP, DIA_NAO_PLANEJADO_MOTIVO, LIMITE_TEXTO_OUTROS_MATERIAL, MATERIAIS_APOIO_SIAP, MaterialApoioOpcao, normalizarTexto, ResultadoValidacaoAulaSIAP, StatusCalendarioConteudoSIAP } from "./types";
 
+interface OpcaoAula {
+    value: string;
+    label: string;
+}
+
+interface ResultadoEtapaConteudos {
+    ok: boolean;
+    motivo?: string;
+    executados: number;
+}
+
+interface ResultadoAulaIndividual {
+    ok: boolean;
+    motivo?: string;
+    executados: number;
+    materialAplicado?: string;
+}
+
 function getInputVal(seletor: string): string {
     const el = document.querySelector<HTMLInputElement>(seletor);
     return (el?.value || "").trim();
 }
 
 function formatarCanonicaConteudoSIAP(dataStr: string): string {
-    const partes = dataStr.split("/").map(Number);
+    const partes = String(dataStr || "")
+        .trim()
+        .split("/")
+        .map(Number);
     if (partes.length !== 3) return "";
     const [dia, mes, ano] = partes;
     if (!dia || !mes || !ano) return "";
@@ -14,7 +35,10 @@ function formatarCanonicaConteudoSIAP(dataStr: string): string {
 }
 
 function converterCanonicaConteudoParaBR(canonica: string): string {
-    const partes = canonica.split("/").map(Number);
+    const partes = String(canonica || "")
+        .trim()
+        .split("/")
+        .map(Number);
     if (partes.length !== 3) return "";
     const [ano, mes, dia] = partes;
     if (!dia || !mes || !ano) return "";
@@ -31,21 +55,31 @@ function isElementoVisivel(el: HTMLElement | null): boolean {
     return rect.width > 0 || rect.height > 0 || el.offsetParent !== null;
 }
 
+function parseBoolAtributo(valor: string | null): boolean | null {
+    if (valor === null) return null;
+    const v = valor.trim().toLowerCase();
+    if (v === "true" || v === "1" || v === "sim") return true;
+    if (v === "false" || v === "0" || v === "nao" || v === "não") return false;
+    return null;
+}
+
 function isCelulaConteudoPlanejado(td: HTMLElement): boolean {
-    const planejado = (td.getAttribute("data-planejado") || "").trim().toLowerCase();
-    return planejado === "true" || planejado === "1";
+    const parsed = parseBoolAtributo(td.getAttribute("data-planejado"));
+    if (parsed !== null) return parsed;
+    const cls = (td.className || "").toLowerCase();
+    return cls.includes("letivo");
 }
 
 function isCelulaConteudoExecutado(td: HTMLElement): boolean {
-    const executado = (td.getAttribute("data-executado") || "").trim().toLowerCase();
-    return executado === "true" || executado === "1";
+    const parsed = parseBoolAtributo(td.getAttribute("data-executado"));
+    return parsed === true;
 }
 
 function obterMesAnoCalendarioConteudo(): { mes: string; ano: string; rotulo: string } {
     const selMes = document.querySelector<HTMLSelectElement>("#selectMesCalendarioMensal");
     const tabelaMes = document.querySelector<HTMLElement>("#cphFuncionalidade_cphCampos_CalendarioMensal table.mes");
     const mes = (tabelaMes?.getAttribute("mes") || selMes?.value || "").trim();
-    const ano = (tabelaMes?.getAttribute("ano") || "").trim();
+    const ano = (tabelaMes?.getAttribute("anocorrente") || tabelaMes?.getAttribute("ano") || "").trim();
     const rotulo = selMes?.selectedOptions?.[0]?.text?.trim() || (mes && ano ? `${mes.padStart(2, "0")}/${ano}` : mes);
     return { mes, ano, rotulo };
 }
@@ -73,7 +107,15 @@ function esperarMs(ms: number): Promise<void> {
 
 function temPostbackAspNetEmAndamento(): boolean {
     try {
-        const win = window as any;
+        const win = window as unknown as {
+            Sys?: {
+                WebForms?: {
+                    PageRequestManager?: {
+                        getInstance?: () => { get_isInAsyncPostBack?: () => boolean };
+                    };
+                };
+            };
+        };
         const prm = win.Sys?.WebForms?.PageRequestManager?.getInstance?.();
         if (prm && typeof prm.get_isInAsyncPostBack === "function" && prm.get_isInAsyncPostBack()) {
             return true;
@@ -82,32 +124,6 @@ function temPostbackAspNetEmAndamento(): boolean {
         // Ignora erro caso Sys não esteja inicializado
     }
     return false;
-}
-
-export async function aguardarFimPostbackConteudoSIAP(timeoutMs = 15000): Promise<void> {
-    await esperarMs(200);
-    const inicio = Date.now();
-
-    while (Date.now() - inicio < timeoutMs) {
-        const blockOverlayVisivel = Array.from(document.querySelectorAll<HTMLElement>(".blockUI.blockOverlay, .blockOverlay")).some((el) => isElementoVisivel(el));
-        const painelGeral = document.querySelector<HTMLElement>("#cphFuncionalidade_cphCampos_updPnlGeral");
-        const asyncPostbackAtivo = temPostbackAspNetEmAndamento();
-        const readyOk = document.readyState === "complete" || document.readyState === "interactive";
-
-        if (!blockOverlayVisivel && !asyncPostbackAtivo && readyOk) {
-            if (painelGeral?.getAttribute("data-obsoleta") === "true") {
-                painelGeral.removeAttribute("data-obsoleta");
-            }
-            await esperarMs(200);
-            return;
-        }
-
-        await esperarMs(200);
-    }
-
-    const painelGeralFinal = document.querySelector<HTMLElement>("#cphFuncionalidade_cphCampos_updPnlGeral");
-    painelGeralFinal?.removeAttribute("data-obsoleta");
-    throw new Error("Tempo esgotado aguardando conclusão do postback ASP.NET na tela de Conteúdo Programático.");
 }
 
 function marcarPainelObsoletoAntesDoPostback(): void {
@@ -120,6 +136,162 @@ function dispararCliqueControleSIAP(el: HTMLElement): void {
     el.scrollIntoView({ behavior: "instant", block: "center" } as ScrollIntoViewOptions);
     el.focus();
     el.click();
+}
+
+export async function aguardarFimPostbackConteudoSIAP(timeoutMs = 15000): Promise<void> {
+    await esperarMs(300);
+    const inicio = Date.now();
+
+    while (Date.now() - inicio < timeoutMs) {
+        const blockOverlayVisivel = Array.from(document.querySelectorAll<HTMLElement>(".blockUI.blockOverlay, .blockOverlay")).some((el) => isElementoVisivel(el));
+        const painelGeral = document.querySelector<HTMLElement>("#cphFuncionalidade_cphCampos_updPnlGeral");
+        const asyncPostbackAtivo = temPostbackAspNetEmAndamento();
+        const readyOk = document.readyState === "complete" || document.readyState === "interactive";
+
+        if (!blockOverlayVisivel && !asyncPostbackAtivo && readyOk) {
+            if (painelGeral?.getAttribute("data-obsoleta") === "true") {
+                painelGeral.removeAttribute("data-obsoleta");
+            }
+            await esperarMs(400);
+            if (!temPostbackAspNetEmAndamento()) {
+                return;
+            }
+        }
+
+        await esperarMs(250);
+    }
+
+    const painelGeralFinal = document.querySelector<HTMLElement>("#cphFuncionalidade_cphCampos_updPnlGeral");
+    painelGeralFinal?.removeAttribute("data-obsoleta");
+    throw new Error("Tempo esgotado aguardando conclusão do postback ASP.NET na tela de Conteúdo Programático.");
+}
+
+async function aguardarPainelConteudoProntoParaDia(dataEsperada?: string, timeoutMs = 10000): Promise<void> {
+    const inicio = Date.now();
+    while (Date.now() - inicio < timeoutMs) {
+        if (temPostbackAspNetEmAndamento()) {
+            await aguardarFimPostbackConteudoSIAP(15000);
+        }
+        const ctx = lerContextoConteudoSIAP();
+        const dataAtualCampo = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada") || getInputVal("#cphFuncionalidade_cphCampos_txtDataAula") || ctx.dataSelecionada;
+        const dataOk = !dataEsperada || !dataAtualCampo || dataAtualCampo === dataEsperada;
+        if (ctx.emTelaConteudo && ctx.painelPronto && dataOk && !temPostbackAspNetEmAndamento()) {
+            await esperarMs(350);
+            return;
+        }
+        await esperarMs(250);
+    }
+}
+
+function obterBotoesExecutarPlanejados(): HTMLInputElement[] {
+    return Array.from(document.querySelectorAll<HTMLInputElement>('#cphFuncionalidade_cphCampos_grdPlanejado input[type="submit"], #cphFuncionalidade_cphCampos_grdPlanejado input[type="button"], #cphFuncionalidade_cphCampos_grdPlanejado button')).filter((btn) => {
+        const rotulo = normalizarTexto(btn.value || btn.textContent || "");
+        const ehExecutar = rotulo.includes("EXECUTAR");
+        const linhaOculta = Boolean(btn.closest("tr")?.classList.contains("hide"));
+        return ehExecutar && !btn.disabled && !linhaOculta && isElementoVisivel(btn);
+    });
+}
+
+function obterPainelConteudoMinistrado(): HTMLElement | null {
+    const gradeExplicita = document.querySelector<HTMLElement>("#cphFuncionalidade_cphCampos_GrdConteudoRealizado");
+    if (gradeExplicita) return gradeExplicita;
+
+    const paineisRealizados = Array.from(document.querySelectorAll<HTMLElement>(".painel-realizado"));
+    const painelMinistrado = paineisRealizados.find((p) => normalizarTexto(p.textContent || "").includes("CONTEUDO MINISTRADO"));
+    return painelMinistrado || paineisRealizados[0] || null;
+}
+
+function obterQtdItensConteudoMinistrado(): number {
+    const painel = obterPainelConteudoMinistrado();
+    if (!painel) return 0;
+
+    const linhasTabela = Array.from(painel.querySelectorAll<HTMLElement>("table tr")).filter((tr) => tr.querySelector("td") !== null);
+    if (linhasTabela.length > 0) {
+        return linhasTabela.length;
+    }
+
+    const itens = Array.from(painel.querySelectorAll<HTMLElement>("li, p.item-realizado, [id*='ConteudoRealizado'], [id*='LblDescricao']"));
+    return itens.filter((el) => {
+        const texto = normalizarTexto(el.textContent || "");
+        return texto.length > 0 && texto !== "CONTEUDO MINISTRADO";
+    }).length;
+}
+
+function conteudoJaConstaEmMinistrado(chaveConteudo: string): boolean {
+    if (!chaveConteudo) return false;
+    const painelMinistrado = obterPainelConteudoMinistrado();
+    if (!painelMinistrado) return false;
+
+    const textoMinistradoNorm = normalizarTexto(painelMinistrado.textContent || "");
+    if (!textoMinistradoNorm) return false;
+
+    const trechoComparacao = chaveConteudo.slice(0, 80);
+    return trechoComparacao.length > 0 && textoMinistradoNorm.includes(trechoComparacao);
+}
+
+function obterAssinaturaEstadoGradePlanejada(): string {
+    const tabela = document.querySelector<HTMLElement>("#cphFuncionalidade_cphCampos_grdPlanejado");
+    const painelMinistrado = obterPainelConteudoMinistrado();
+    const textoGrade = normalizarTexto(tabela?.textContent || "");
+    const textoRealizado = normalizarTexto(painelMinistrado?.textContent || "");
+    const qtdBotoes = obterBotoesExecutarPlanejados().length;
+    const qtdRealizados = obterQtdItensConteudoMinistrado();
+    return `${qtdBotoes}|${qtdRealizados}|${textoGrade}|${textoRealizado}`;
+}
+
+function obterChaveIdentificacaoConteudo(btn: HTMLElement): string {
+    const linha = btn.closest("tr");
+    const descSpan = linha?.querySelector<HTMLElement>('span[id*="LblDescricaoItemPlanejadoAula"], span.descricao-item-grade');
+    const descricaoNormalizada = normalizarTexto(descSpan?.textContent || linha?.querySelector("td")?.textContent || "");
+    if (descricaoNormalizada) {
+        return descricaoNormalizada.slice(0, 120);
+    }
+    const id = (btn.getAttribute("id") || "").trim();
+    const name = (btn.getAttribute("name") || "").trim();
+    return `${id}|${name}`;
+}
+
+function obterAssinaturaListaPlanejados(): string {
+    const botoes = obterBotoesExecutarPlanejados();
+    return botoes.map((btn, idx) => `${idx}:${obterChaveIdentificacaoConteudo(btn)}:${btn.id || btn.name || ""}`).join("||");
+}
+
+function obterOpcoesAulaDoDia(): OpcaoAula[] {
+    const selectAulas = document.querySelector<HTMLSelectElement>("#cphFuncionalidade_cphCampos_LstAulasDiaSelecionado");
+    if (!selectAulas) return [];
+    return Array.from(selectAulas.options)
+        .map((o) => ({
+            value: (o.value || "").trim(),
+            label: (o.text || "").trim() || `Aula ${(o.value || "").trim()}`,
+        }))
+        .filter((o) => Boolean(o.value));
+}
+
+async function selecionarAulaDoDiaESincronizar(opcao: OpcaoAula): Promise<void> {
+    const selectAulas = document.querySelector<HTMLSelectElement>("#cphFuncionalidade_cphCampos_LstAulasDiaSelecionado");
+    if (!selectAulas) return;
+
+    const selecionadoAtual = selectAulas.selectedOptions?.[0]?.value || selectAulas.value;
+    if (selecionadoAtual === opcao.value) {
+        return;
+    }
+
+    const assinaturaAntes = obterAssinaturaEstadoGradePlanejada();
+    marcarPainelObsoletoAntesDoPostback();
+
+    selectAulas.value = opcao.value;
+    Array.from(selectAulas.options).forEach((opt) => {
+        opt.selected = opt.value === opcao.value;
+    });
+
+    selectAulas.dispatchEvent(new Event("change", { bubbles: true }));
+
+    await esperarMs(140);
+    await aguardarFimPostbackConteudoSIAP();
+
+    if (obterAssinaturaEstadoGradePlanejada() === assinaturaAntes) {
+        await esperarMs(280);
+    }
 }
 
 export function lerContextoConteudoSIAP(): ContextoConteudoSIAP {
@@ -149,18 +321,12 @@ export function lerContextoConteudoSIAP(): ContextoConteudoSIAP {
 
     const componenteCurricular = disciplinaRaw || composicaoRaw || "Não identificado";
     const infoMes = obterMesAnoCalendarioConteudo();
+    const opcoesAula = obterOpcoesAulaDoDia();
 
-    const selectAulas = document.querySelector<HTMLSelectElement>("#cphFuncionalidade_cphCampos_LstAulasDiaSelecionado");
-    const opcoesAula = selectAulas
-        ? Array.from(selectAulas.options)
-              .map((o) => ({ value: o.value, label: (o.text || "").trim() }))
-              .filter((o) => Boolean(o.value))
-        : [];
+    const botoesPlanejados = obterBotoesExecutarPlanejados();
+    const qtdRealizados = obterQtdItensConteudoMinistrado();
 
-    const botoesPlanejados = Array.from(document.querySelectorAll<HTMLInputElement>('#cphFuncionalidade_cphCampos_grdPlanejado input[value="Executar"]')).filter((btn) => !btn.disabled && isElementoVisivel(btn));
-    const linhasRealizadas = Array.from(document.querySelectorAll<HTMLElement>("#cphFuncionalidade_cphCampos_GrdConteudoRealizado tr")).filter((tr) => tr.querySelector("td") !== null);
-
-    let dataSelecionadaPlanejada = botoesPlanejados.length > 0 || linhasRealizadas.length > 0;
+    let dataSelecionadaPlanejada = botoesPlanejados.length > 0 || qtdRealizados > 0;
     let dataSelecionadaExecutada = false;
 
     if (dataSelecionada) {
@@ -186,7 +352,7 @@ export function lerContextoConteudoSIAP(): ContextoConteudoSIAP {
         quantidadeAulasDia: opcoesAula.length > 0 ? opcoesAula.length : 1,
         aulasDoDia: opcoesAula,
         qtdPlanejadosPendentes: botoesPlanejados.length,
-        qtdConteudosRealizados: linhasRealizadas.length,
+        qtdConteudosRealizados: qtdRealizados,
     };
 }
 
@@ -239,6 +405,7 @@ export function inspecionarCalendarioConteudoSIAP(): StatusCalendarioConteudoSIA
 export async function selecionarDataConteudoSIAP(dataAlvo: string): Promise<{ jaEstavaNaData: boolean; clicou: boolean }> {
     const dataAtual = getInputVal("#cphFuncionalidade_cphCampos_txtDataSelecionada") || getInputVal("#cphFuncionalidade_cphCampos_txtDataAula");
     if (dataAtual && dataAtual === dataAlvo) {
+        await aguardarPainelConteudoProntoParaDia(dataAlvo, 6000);
         return { jaEstavaNaData: true, clicou: false };
     }
 
@@ -249,66 +416,107 @@ export async function selecionarDataConteudoSIAP(dataAlvo: string): Promise<{ ja
 
     const celulaDia = document.querySelector<HTMLElement>(`#cphFuncionalidade_cphCampos_CalendarioMensal td[data-canonica="${canonica}"]`);
     if (!celulaDia) {
-        throw new Error(`Data ${dataAlvo} não encontrada no mês visível do calendário de conteúdos.`);
+        throw new Error(`Data ${dataAlvo} fora do mês visível do calendário de conteúdos.`);
     }
 
-    await esperarMs(50);
+    await esperarMs(150);
     dispararCliqueControleSIAP(celulaDia);
-    await aguardarFimPostbackConteudoSIAP();
+    await aguardarFimPostbackConteudoSIAP(20000);
+    await aguardarPainelConteudoProntoParaDia(dataAlvo, 9000);
 
     return { jaEstavaNaData: false, clicou: true };
 }
 
-function obterBotoesExecutarPlanejados(): HTMLInputElement[] {
-    return Array.from(document.querySelectorAll<HTMLInputElement>('#cphFuncionalidade_cphCampos_grdPlanejado input[value="Executar"]')).filter((btn) => !btn.disabled && isElementoVisivel(btn));
-}
-
-function obterQtdLinhasRealizadas(): number {
-    return Array.from(document.querySelectorAll<HTMLElement>("#cphFuncionalidade_cphCampos_GrdConteudoRealizado tr")).filter((tr) => tr.querySelector("td") !== null).length;
-}
-
-async function executarConteudosPlanejadosDaAulaAtual(): Promise<{ ok: boolean; motivo?: string; executados: number }> {
+async function executarConteudosPlanejadosDaAulaAtual(): Promise<ResultadoEtapaConteudos> {
     const botoesIniciais = obterBotoesExecutarPlanejados();
-    const realizadosIniciais = obterQtdLinhasRealizadas();
+    const realizadosIniciais = obterQtdItensConteudoMinistrado();
 
     if (botoesIniciais.length === 0 && realizadosIniciais === 0) {
         return { ok: false, motivo: DIA_NAO_PLANEJADO_MOTIVO, executados: 0 };
     }
 
-    const maxIteracoes = botoesIniciais.length + 2;
-    let iteracoes = 0;
-    let executadosNestaPassada = 0;
-    let falhasSemMudancaConsecutivas = 0;
+    const totalInicial = botoesIniciais.length;
+    const chavesJaConsideradas = new Set<string>();
+    const maxTentativasFor = Math.max(totalInicial * 4 + 6, 10);
 
-    while (iteracoes < maxIteracoes) {
-        const botoesAtuais = obterBotoesExecutarPlanejados();
-        if (botoesAtuais.length === 0) {
+    let totalExecutados = 0;
+
+    for (let passo = 0; passo < maxTentativasFor; passo++) {
+        const todosBotoesAtuais = obterBotoesExecutarPlanejados();
+        if (todosBotoesAtuais.length === 0) {
             break;
         }
 
-        iteracoes += 1;
-        const qtdPendentesAntes = botoesAtuais.length;
-        const qtdRealizadosAntes = obterQtdLinhasRealizadas();
-        const primeiroBotao = botoesAtuais[0];
+        const botaoPendenteReal = todosBotoesAtuais.find((btn) => {
+            const chave = obterChaveIdentificacaoConteudo(btn);
+            if (conteudoJaConstaEmMinistrado(chave)) {
+                chavesJaConsideradas.add(chave);
+                return false;
+            }
+            return true;
+        });
 
-        dispararCliqueControleSIAP(primeiroBotao);
+        if (!botaoPendenteReal) {
+            break;
+        }
+
+        const chaveAlvo = obterChaveIdentificacaoConteudo(botaoPendenteReal);
+        const pendentesAntes = todosBotoesAtuais.length;
+        const realizadosAntes = obterQtdItensConteudoMinistrado();
+        const listaAntes = obterAssinaturaListaPlanejados();
+
+        dispararCliqueControleSIAP(botaoPendenteReal);
         await aguardarFimPostbackConteudoSIAP();
 
-        const qtdPendentesDepois = obterBotoesExecutarPlanejados().length;
-        const qtdRealizadosDepois = obterQtdLinhasRealizadas();
+        let pendentesDepois = obterBotoesExecutarPlanejados().length;
+        let realizadosDepois = obterQtdItensConteudoMinistrado();
+        let listaDepois = obterAssinaturaListaPlanejados();
+        let jaApareceuEmMinistrado = conteudoJaConstaEmMinistrado(chaveAlvo);
 
-        if (qtdRealizadosDepois > qtdRealizadosAntes || qtdPendentesDepois < qtdPendentesAntes) {
-            executadosNestaPassada += 1;
-            falhasSemMudancaConsecutivas = 0;
-        } else {
-            falhasSemMudancaConsecutivas += 1;
-            if (falhasSemMudancaConsecutivas >= 2) {
-                throw new Error("A grade de conteúdo planejado não alterou após clicar em Executar (proteção contra loop infinito ativada).");
+        for (let espera = 0; espera < 10; espera++) {
+            if (jaApareceuEmMinistrado || pendentesDepois < pendentesAntes || realizadosDepois > realizadosAntes || listaDepois !== listaAntes) {
+                break;
             }
+            await esperarMs(250);
+            pendentesDepois = obterBotoesExecutarPlanejados().length;
+            realizadosDepois = obterQtdItensConteudoMinistrado();
+            listaDepois = obterAssinaturaListaPlanejados();
+            jaApareceuEmMinistrado = conteudoJaConstaEmMinistrado(chaveAlvo);
+        }
+
+        if (jaApareceuEmMinistrado) {
+            chavesJaConsideradas.add(chaveAlvo);
+            totalExecutados += 1;
+            continue;
+        }
+
+        if (pendentesDepois < pendentesAntes || realizadosDepois > realizadosAntes || listaDepois !== listaAntes) {
+            totalExecutados += 1;
+            continue;
         }
     }
 
-    return { ok: true, executados: executadosNestaPassada };
+    const pendentesFinais = obterBotoesExecutarPlanejados().filter((btn) => {
+        const chave = obterChaveIdentificacaoConteudo(btn);
+        if (conteudoJaConstaEmMinistrado(chave)) {
+            chavesJaConsideradas.add(chave);
+            return false;
+        }
+        return true;
+    });
+
+    if (pendentesFinais.length > 0) {
+        const chaveTravada = obterChaveIdentificacaoConteudo(pendentesFinais[0]);
+        throw new Error(`Item "${chaveTravada}" não apareceu em Conteúdo Ministrado após ${maxTentativasFor} tentativas do laço.`);
+    }
+
+    const realizadosFinais = obterQtdItensConteudoMinistrado();
+    const executadosCalculados = Math.max(totalExecutados, realizadosFinais - realizadosIniciais, chavesJaConsideradas.size);
+
+    return {
+        ok: true,
+        executados: executadosCalculados,
+    };
 }
 
 function encontrarLinhaMaterialApoio(materialEscolhido: MaterialApoioOpcao): HTMLTableRowElement | null {
@@ -440,10 +648,20 @@ async function aplicarMaterialApoioNaAulaAtual(materialEscolhido: MaterialApoioO
         campoOutros.dispatchEvent(new Event("input", { bubbles: true }));
         campoOutros.dispatchEvent(new Event("change", { bubbles: true }));
         campoOutros.dispatchEvent(new Event("blur", { bubbles: true }));
-        await esperarMs(180);
+        await esperarMs(300);
     }
 
     return materialEscolhido;
+}
+
+function mensagemIndicaSucessoSIAP(textoNorm: string): boolean {
+    if (!textoNorm) return false;
+    return textoNorm.includes("OPERACAO REALIZADA COM SUCESSO") || textoNorm.includes("SALVO COM SUCESSO") || textoNorm.includes("GRAVADO COM SUCESSO") || textoNorm.includes("REGISTRADO COM SUCESSO");
+}
+
+function mensagemIndicaErroSIAP(textoNorm: string): boolean {
+    if (!textoNorm) return false;
+    return textoNorm.includes("ERRO") || textoNorm.includes("FALHA") || textoNorm.includes("OBRIGATORIO") || textoNorm.includes("NAO PERMITIDO") || textoNorm.includes("INVALID");
 }
 
 async function salvarEConfirmarAulaAtual(rotuloAula: string): Promise<void> {
@@ -460,16 +678,16 @@ async function salvarEConfirmarAulaAtual(rotuloAula: string): Promise<void> {
     const msgNorm = normalizarTexto(msgPainel);
     const modalNorm = normalizarTexto(modalErro);
 
-    if (modalErro && !modalNorm.includes("OPERACAO REALIZADA COM SUCESSO")) {
+    if (modalErro && !mensagemIndicaSucessoSIAP(modalNorm) && mensagemIndicaErroSIAP(modalNorm)) {
         throw new Error(`SIAP bloqueou o salvamento na ${rotuloAula}: ${modalErro}`);
     }
 
-    if (msgPainel && !msgNorm.includes("OPERACAO REALIZADA COM SUCESSO")) {
+    if (msgPainel && !mensagemIndicaSucessoSIAP(msgNorm) && mensagemIndicaErroSIAP(msgNorm)) {
         throw new Error(`Aviso do SIAP na ${rotuloAula}: ${msgPainel}`);
     }
 }
 
-async function validarUmaAulaEspecifica(rotuloAula: string, materialEscolhido: MaterialApoioOpcao, textoOutros: string): Promise<{ ok: boolean; motivo?: string; executados: number; materialAplicado?: string }> {
+async function validarUmaAulaEspecifica(rotuloAula: string, materialEscolhido: MaterialApoioOpcao, textoOutros: string): Promise<ResultadoAulaIndividual> {
     const etapaConteudo = await executarConteudosPlanejadosDaAulaAtual();
     if (!etapaConteudo.ok) {
         return {
@@ -497,47 +715,46 @@ export async function validarDiaConteudoSIAP(params: { dataAlvo?: string; materi
         await selecionarDataConteudoSIAP(params.dataAlvo);
     }
 
+    await aguardarPainelConteudoProntoParaDia(params.dataAlvo, 9000);
+
     const ctxAntes = lerContextoConteudoSIAP();
     const dataEfetiva = params.dataAlvo || ctxAntes.dataSelecionada || "";
-
-    const selectAulas = document.querySelector<HTMLSelectElement>("#cphFuncionalidade_cphCampos_LstAulasDiaSelecionado");
-    const opcoesValidas = selectAulas
-        ? Array.from(selectAulas.options)
-              .map((o) => ({ value: o.value, label: (o.text || "").trim() || `Aula ${o.value}` }))
-              .filter((o) => Boolean(o.value))
-        : [];
+    const opcoesValidas = obterOpcoesAulaDoDia();
 
     let aulasValidadas = 0;
     let itensConteudoExecutados = 0;
     let materialAplicado: string | undefined;
+    let pulouPorFaltaPlano = false;
 
-    if (opcoesValidas.length > 1 && selectAulas) {
-        for (let i = 0; i < opcoesValidas.length; i++) {
-            const opt = opcoesValidas[i];
-            if (selectAulas.value !== opt.value) {
-                marcarPainelObsoletoAntesDoPostback();
-                selectAulas.value = opt.value;
-                selectAulas.dispatchEvent(new Event("change", { bubbles: true }));
-                await aguardarFimPostbackConteudoSIAP();
-            }
+    if (opcoesValidas.length > 1) {
+        for (const opt of opcoesValidas) {
+            await selecionarAulaDoDiaESincronizar(opt);
 
             const resAula = await validarUmaAulaEspecifica(`${opt.label} (${dataEfetiva})`, materialApoio, textoMaterialOutros);
-            if (!resAula.ok && i === 0 && resAula.motivo === DIA_NAO_PLANEJADO_MOTIVO) {
-                return {
-                    ok: false,
-                    pulado: true,
-                    motivo: DIA_NAO_PLANEJADO_MOTIVO,
-                    data: dataEfetiva,
-                    aulasValidadas: 0,
-                    itensConteudoExecutados: 0,
-                    mensagemSIAP: lerMensagemPainelSIAP(),
-                };
+
+            if (!resAula.ok && resAula.motivo === DIA_NAO_PLANEJADO_MOTIVO) {
+                pulouPorFaltaPlano = true;
+                continue;
             }
-            if (resAula.ok) {
-                aulasValidadas += 1;
-                itensConteudoExecutados += resAula.executados;
-                materialAplicado = resAula.materialAplicado;
+            if (!resAula.ok) {
+                throw new Error(resAula.motivo || `Falha ao validar ${opt.label} em ${dataEfetiva}.`);
             }
+
+            aulasValidadas += 1;
+            itensConteudoExecutados += resAula.executados;
+            materialAplicado = resAula.materialAplicado;
+        }
+
+        if (aulasValidadas === 0 && pulouPorFaltaPlano) {
+            return {
+                ok: false,
+                pulado: true,
+                motivo: DIA_NAO_PLANEJADO_MOTIVO,
+                data: dataEfetiva,
+                aulasValidadas: 0,
+                itensConteudoExecutados: 0,
+                mensagemSIAP: lerMensagemPainelSIAP(),
+            };
         }
     } else {
         const rotuloUnico = opcoesValidas[0]?.label ? `${opcoesValidas[0].label} (${dataEfetiva})` : `Dia ${dataEfetiva}`;

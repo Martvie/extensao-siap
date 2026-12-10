@@ -29,10 +29,13 @@ export interface ContextoPaginaSIAP {
     dataSelecionada: string;
     dataFuturaBloqueada: boolean;
     emTelaFrequencia?: boolean;
+    colunaFrequenciaPronta?: boolean;
     componenteCurricular?: string;
+    mesCalendarioVisivel?: string;
+    quantidadeAulasDia?: number;
     alunosNaTela: string[];
     turmasDisponiveisNoSIAP: TurmaSIAPItem[];
-    [key: string]: any;
+    [key: string]: unknown;
 }
 
 export const MATERIAIS_APOIO_SIAP = ["Revisa Goiás", "Ser Goiás/Desafio Crescer", "Goiás TEC", "Goiás English", "Conectando Palavras/Letrus", "Redação Nota 1000", "Outros", "Nenhum material de apoio utilizado"] as const;
@@ -83,7 +86,7 @@ export interface ResultadoValidacaoAulaSIAP {
 
 export interface MensagemExtensao {
     acao: string;
-    payload?: any;
+    payload?: unknown;
 }
 
 export interface EventoTelemetriaSIAP {
@@ -93,7 +96,7 @@ export interface EventoTelemetriaSIAP {
     duracaoMs?: number;
     tipo: "INICIO_GRAVACAO" | "CLICK" | "CHANGE" | "INPUT" | "SUBMIT" | "FETCH" | "XHR" | "POSTBACK_ASPNET" | "DOM_MUTATION" | "NAVEGACAO" | "SNAPSHOT_HTML" | "FIM_GRAVACAO";
     alvo?: string;
-    detalhes: Record<string, any>;
+    detalhes: Record<string, unknown>;
 }
 
 export interface SnapshotHtmlTelemetria {

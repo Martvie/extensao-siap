@@ -1,6 +1,14 @@
 import { SheetsService } from "./sheets-service";
 import { LoteFrequenciaDia, MensagemExtensao, TurmaPlanilhaResumo } from "./types";
 
+interface PayloadBackground {
+    forcarRefresh?: boolean;
+    turmaId?: string;
+    data?: string;
+    alunosFallbackSIAP?: string[];
+    tabId?: number;
+}
+
 function configurarAberturaSidePanel() {
     if (chrome.sidePanel?.setPanelBehavior) {
         chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -172,6 +180,8 @@ function desativarHookRedeMainWorld(tabId: number) {
 chrome.runtime.onMessage.addListener((msg: MensagemExtensao, _sender, sendResponse) => {
     (async () => {
         try {
+            const payload = (msg.payload || {}) as PayloadBackground;
+
             if (msg.acao === "LIMPAR_CACHE_PLANILHA") {
                 limparCache();
                 sendResponse({ ok: true });
@@ -179,7 +189,7 @@ chrome.runtime.onMessage.addListener((msg: MensagemExtensao, _sender, sendRespon
             }
 
             if (msg.acao === "BUSCAR_RESUMO_PLANILHA") {
-                const forcar = Boolean(msg.payload?.forcarRefresh);
+                const forcar = Boolean(payload.forcarRefresh);
                 if (!forcar && cacheResumo) {
                     sendResponse({ ok: true, dados: cacheResumo });
                     return;
@@ -191,8 +201,8 @@ chrome.runtime.onMessage.addListener((msg: MensagemExtensao, _sender, sendRespon
             }
 
             if (msg.acao === "BUSCAR_DIAS_DISPONIVEIS") {
-                const turmaId = String(msg.payload?.turmaId || "").trim();
-                const forcar = Boolean(msg.payload?.forcarRefresh);
+                const turmaId = String(payload.turmaId || "").trim();
+                const forcar = Boolean(payload.forcarRefresh);
                 const chave = turmaId.toUpperCase();
 
                 if (!forcar && cacheDias.has(chave)) {
@@ -206,10 +216,10 @@ chrome.runtime.onMessage.addListener((msg: MensagemExtensao, _sender, sendRespon
             }
 
             if (msg.acao === "BUSCAR_LOTE_DIA") {
-                const turmaId = String(msg.payload?.turmaId || "").trim();
-                const data = String(msg.payload?.data || "").trim();
-                const forcar = Boolean(msg.payload?.forcarRefresh);
-                const alunosFallbackSIAP = msg.payload?.alunosFallbackSIAP;
+                const turmaId = String(payload.turmaId || "").trim();
+                const data = String(payload.data || "").trim();
+                const forcar = Boolean(payload.forcarRefresh);
+                const alunosFallbackSIAP = payload.alunosFallbackSIAP;
                 const chave = `${turmaId.toUpperCase()}::${data}`;
 
                 if (!forcar && cacheLotes.has(chave)) {
@@ -223,7 +233,7 @@ chrome.runtime.onMessage.addListener((msg: MensagemExtensao, _sender, sendRespon
             }
 
             if (msg.acao === "ATIVAR_HOOK_REDE_MAIN") {
-                const tabId = Number(msg.payload?.tabId);
+                const tabId = Number(payload.tabId);
                 if (tabId) {
                     await injetarHookRedeMainWorld(tabId);
                 }
@@ -232,7 +242,7 @@ chrome.runtime.onMessage.addListener((msg: MensagemExtensao, _sender, sendRespon
             }
 
             if (msg.acao === "DESATIVAR_HOOK_REDE_MAIN") {
-                const tabId = Number(msg.payload?.tabId);
+                const tabId = Number(payload.tabId);
                 if (tabId) {
                     await desativarHookRedeMainWorld(tabId);
                 }

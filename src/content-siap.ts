@@ -1,5 +1,16 @@
 import { inspecionarCalendarioConteudoSIAP, lerContextoConteudoSIAP, selecionarDataConteudoSIAP, validarDiaConteudoSIAP } from "./conteudo-programatico-siap";
-import { AlunoFrequencia, ContextoPaginaSIAP, EventoTelemetriaSIAP, MensagemExtensao, normalizarTexto, normalizarTurma, SessaoTelemetriaSIAP, SnapshotHtmlTelemetria, TurmaSIAPItem, validarDataNaoFutura } from "./types";
+import { AlunoFrequencia, ContextoPaginaSIAP, EventoTelemetriaSIAP, MaterialApoioOpcao, MensagemExtensao, normalizarTexto, normalizarTurma, SessaoTelemetriaSIAP, SnapshotHtmlTelemetria, TurmaSIAPItem, validarDataNaoFutura } from "./types";
+
+interface PayloadContentSiap {
+    datas?: string[];
+    mes?: number;
+    data?: string;
+    turmaId?: string;
+    dataAlvo?: string;
+    materialApoio?: MaterialApoioOpcao;
+    textoMaterialOutros?: string;
+    alunos?: AlunoFrequencia[];
+}
 
 function getInputVal(seletor: string): string {
     const el = document.querySelector<HTMLInputElement>(seletor);
@@ -915,8 +926,10 @@ chrome.storage.local
     })
     .catch(() => {});
 
-chrome.runtime.onMessage.addListener((msg: MensagemExtensao | { acao: "INSPECIONAR_CALENDARIO_SIAP"; payload: { datas: string[] } } | { acao: "SELECIONAR_MES_SIAP"; payload: { mes: number } } | { acao: "SELECIONAR_DATA_CONTEUDO_SIAP"; payload: { data: string } } | { acao: "VALIDAR_AULA_CONTEUDO_SIAP"; payload: { dataAlvo?: string; materialApoio: any; textoMaterialOutros: string } }, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg: MensagemExtensao, _sender, sendResponse) => {
     try {
+        const payload = (msg.payload || {}) as PayloadContentSiap;
+
         if (msg.acao === "LER_CONTEXTO_SIAP") {
             sendResponse({ ok: true, dados: lerContextoSIAP() });
             return;
@@ -933,7 +946,7 @@ chrome.runtime.onMessage.addListener((msg: MensagemExtensao | { acao: "INSPECION
         }
 
         if (msg.acao === "SELECIONAR_DATA_CONTEUDO_SIAP") {
-            selecionarDataConteudoSIAP(String(msg.payload?.data || ""))
+            selecionarDataConteudoSIAP(String(payload.data || ""))
                 .then((res) => sendResponse({ ok: true, dados: res }))
                 .catch((err: any) => sendResponse({ ok: false, erro: err?.message || "Erro ao selecionar data no conteúdo programático." }));
             return true;
@@ -941,9 +954,9 @@ chrome.runtime.onMessage.addListener((msg: MensagemExtensao | { acao: "INSPECION
 
         if (msg.acao === "VALIDAR_AULA_CONTEUDO_SIAP") {
             validarDiaConteudoSIAP({
-                dataAlvo: msg.payload?.dataAlvo,
-                materialApoio: msg.payload?.materialApoio,
-                textoMaterialOutros: msg.payload?.textoMaterialOutros || "",
+                dataAlvo: payload.dataAlvo,
+                materialApoio: payload.materialApoio || "Nenhum material de apoio utilizado",
+                textoMaterialOutros: payload.textoMaterialOutros || "",
             })
                 .then((res) => sendResponse({ ok: true, dados: res }))
                 .catch((err: any) => sendResponse({ ok: false, erro: err?.message || "Erro ao validar aula no SIAP." }));
@@ -951,31 +964,31 @@ chrome.runtime.onMessage.addListener((msg: MensagemExtensao | { acao: "INSPECION
         }
 
         if (msg.acao === "INSPECIONAR_CALENDARIO_SIAP") {
-            const status = inspecionarCalendarioSIAP(msg.payload?.datas || []);
+            const status = inspecionarCalendarioSIAP(payload.datas || []);
             sendResponse({ ok: true, dados: status });
             return;
         }
 
         if (msg.acao === "SELECIONAR_TURMA_SIAP") {
-            const trocou = selecionarTurmaNoSIAP(msg.payload.turmaId);
+            const trocou = selecionarTurmaNoSIAP(String(payload.turmaId || ""));
             sendResponse({ ok: trocou, erro: trocou ? undefined : "Seletor de turma não encontrado nesta tela." });
             return;
         }
 
         if (msg.acao === "SELECIONAR_MES_SIAP") {
-            const resultado = dispararTrocaMesNoSIAP(Number(msg.payload?.mes));
+            const resultado = dispararTrocaMesNoSIAP(Number(payload.mes));
             sendResponse({ ok: true, dados: resultado });
             return;
         }
 
         if (msg.acao === "SELECIONAR_DATA_SIAP") {
-            const resultado = dispararTrocaDataNoSIAP(msg.payload.data);
+            const resultado = dispararTrocaDataNoSIAP(String(payload.data || ""));
             sendResponse({ ok: true, dados: resultado });
             return;
         }
 
         if (msg.acao === "PREENCHER_DIA_SIAP") {
-            preencherFrequenciaNoDOM(msg.payload.alunos, msg.payload.data)
+            preencherFrequenciaNoDOM(payload.alunos || [], payload.data)
                 .then((res) => sendResponse({ ok: true, dados: res }))
                 .catch((err: any) => sendResponse({ ok: false, erro: err?.message || "Erro ao preencher células." }));
             return true;

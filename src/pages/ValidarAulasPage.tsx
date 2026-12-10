@@ -1,7 +1,7 @@
-import { AlertCircle, BookOpenCheck, Calendar, CheckCircle2, Layers, Play, Square } from "lucide-react";
+import { AlertCircle, BookOpenCheck, Play, Square } from "lucide-react";
 import React from "react";
 import styled from "styled-components";
-import { Card, Label, Row } from "../styles/GlobalStyles";
+import { Card, Label } from "../styles/GlobalStyles";
 import { ContextoConteudoSIAP, LIMITE_TEXTO_OUTROS_MATERIAL, MATERIAIS_APOIO_SIAP, MaterialApoioOpcao, StatusCalendarioConteudoSIAP } from "../types";
 
 export interface ProgressoValidacaoLote {
@@ -101,64 +101,6 @@ const WarnBox = styled.div`
     line-height: 1.35;
 `;
 
-const InfoBox = styled.div<{ $variant?: "default" | "running" | "done" }>`
-    font-size: 11px;
-    color: ${(props) => (props.$variant === "done" ? "#166534" : props.$variant === "running" ? "#1e40af" : "#0369a1")};
-    background: ${(props) => (props.$variant === "done" ? "#dcfce7" : props.$variant === "running" ? "#eff6ff" : "#e0f2fe")};
-    border: 1px solid ${(props) => (props.$variant === "done" ? "#86efac" : props.$variant === "running" ? "#93c5fd" : "#bae6fd")};
-    padding: 8px 9px;
-    border-radius: 7px;
-    line-height: 1.35;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-`;
-
-const ModeSelector = styled.div`
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-`;
-
-const ModeBtn = styled.button<{ $selected: boolean }>`
-    border: 1.5px solid ${(props) => (props.$selected ? "#2563eb" : "#cbd5e1")};
-    background: ${(props) => (props.$selected ? "#eff6ff" : "#fff")};
-    border-radius: 8px;
-    padding: 8px 7px;
-    text-align: left;
-    cursor: pointer;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    transition: all 0.15s;
-    min-width: 0;
-
-    &:hover:not(:disabled) {
-        border-color: ${(props) => (props.$selected ? "#2563eb" : "#93c5fd")};
-        background: ${(props) => (props.$selected ? "#eff6ff" : "#f8fafc")};
-    }
-
-    &:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-    }
-`;
-
-const ModeTitle = styled.span`
-    font-size: 11.5px;
-    font-weight: 700;
-    color: #0f172a;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-`;
-
-const ModeDesc = styled.span`
-    font-size: 10px;
-    color: #475569;
-    line-height: 1.25;
-`;
-
 const FieldGroup = styled.div`
     display: flex;
     flex-direction: column;
@@ -178,30 +120,6 @@ const CharCounter = styled.span`
     font-size: 10px;
     color: #64748b;
     align-self: flex-end;
-`;
-
-const ProgressMeta = styled.div`
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-size: 10.5px;
-    font-weight: 700;
-`;
-
-const ProgressWrap = styled.div`
-    width: 100%;
-    height: 8px;
-    background: #cbd5e1;
-    border-radius: 99px;
-    overflow: hidden;
-`;
-
-const ProgressFill = styled.div<{ $done?: boolean; $percent: number }>`
-    height: 100%;
-    width: ${(props) => props.$percent}%;
-    background: ${(props) => (props.$done ? "#16a34a" : "#2563eb")};
-    border-radius: 99px;
-    transition: width 0.35s ease;
 `;
 
 const ActionsRow = styled.div`
@@ -255,7 +173,7 @@ const ButtonStop = styled.button`
     }
 `;
 
-export const ValidarAulasPage: React.FC<ValidarAulasPageProps> = ({ contextoConteudo, statusCalendario, materialApoio, onChangeMaterialApoio, textoMaterialOutros, onChangeTextoMaterialOutros, dataAlvo, setDataAlvo, modoLote, onSelecionarModoLote, delaySegundos, setDelaySegundos, executando, progresso, onExecutar, onCancelar }) => {
+export const ValidarAulasPage: React.FC<ValidarAulasPageProps> = ({ contextoConteudo, statusCalendario, materialApoio, onChangeMaterialApoio, textoMaterialOutros, onChangeTextoMaterialOutros, dataAlvo, setDataAlvo, executando, onExecutar, onCancelar }) => {
     const telaPronta = Boolean(contextoConteudo?.emTelaConteudo && contextoConteudo?.painelPronto);
     const pendentes = statusCalendario.diasPlanejadosPendentes || [];
     const executados = statusCalendario.diasJaExecutados || [];
@@ -263,8 +181,15 @@ export const ValidarAulasPage: React.FC<ValidarAulasPageProps> = ({ contextoCont
 
     const diaAtualSemPlanejamento = Boolean(dataAlvo && semPlanejamento.includes(dataAlvo) && !pendentes.includes(dataAlvo)) || Boolean(telaPronta && contextoConteudo && !contextoConteudo.dataSelecionadaPlanejada && contextoConteudo.qtdPlanejadosPendentes === 0 && contextoConteudo.qtdConteudosRealizados === 0);
 
-    const bloquearExecucao = executando || !telaPronta || (modoLote ? pendentes.length === 0 : !dataAlvo || diaAtualSemPlanejamento);
-    const percentual = progresso && progresso.total > 0 ? Math.round((progresso.atual / progresso.total) * 100) : 0;
+    const bloquearExecucao = executando || !telaPronta || !dataAlvo || diaAtualSemPlanejamento;
+    const opcoesDataSelect = Array.from(new Set([dataAlvo, ...pendentes, ...executados, ...semPlanejamento].filter(Boolean)));
+
+    const rotuloBotaoExecutar = () => {
+        if (executando) return "Validando no SIAP...";
+        if (!telaPronta) return "Abra Conteúdo no SIAP";
+        if (diaAtualSemPlanejamento) return "Dia sem planejamento";
+        return `Validar Dia (${dataAlvo || "Atual"})`;
+    };
 
     return (
         <>
@@ -318,90 +243,31 @@ export const ValidarAulasPage: React.FC<ValidarAulasPageProps> = ({ contextoCont
                     </FieldGroup>
                 )}
 
-                <ModeSelector>
-                    <ModeBtn type="button" $selected={!modoLote} onClick={() => onSelecionarModoLote(false)} disabled={executando}>
-                        <ModeTitle>
-                            <Calendar size={12} /> Dia Único
-                        </ModeTitle>
-                        <ModeDesc>Valida apenas o dia selecionado no calendário</ModeDesc>
-                    </ModeBtn>
+                <FieldGroup>
+                    <Label htmlFor="select-dia-validar-conteudo">Data do Dia no Calendário:</Label>
+                    <select id="select-dia-validar-conteudo" value={dataAlvo} onChange={(e) => setDataAlvo(e.target.value)} disabled={executando || !telaPronta}>
+                        {!dataAlvo && <option value="">Selecione uma data no calendário</option>}
+                        {opcoesDataSelect.map((d) => (
+                            <option key={d} value={d}>
+                                {d} {pendentes.includes(d) ? "(Pendente)" : executados.includes(d) ? "(Validado)" : semPlanejamento.includes(d) ? "(Sem planejamento)" : ""}
+                            </option>
+                        ))}
+                    </select>
+                </FieldGroup>
 
-                    <ModeBtn type="button" $selected={modoLote} onClick={() => onSelecionarModoLote(true)} disabled={executando}>
-                        <ModeTitle>
-                            <Layers size={12} /> Pendentes do Mês ({pendentes.length})
-                        </ModeTitle>
-                        <ModeDesc>Valida dias planejados não executados em sequência</ModeDesc>
-                    </ModeBtn>
-                </ModeSelector>
-
-                {!modoLote ? (
-                    <>
-                        <FieldGroup>
-                            <Label htmlFor="select-dia-validar-conteudo">Data do Dia no Calendário:</Label>
-                            <select id="select-dia-validar-conteudo" value={dataAlvo} onChange={(e) => setDataAlvo(e.target.value)} disabled={executando || !telaPronta}>
-                                {!dataAlvo && <option value="">Selecione uma data no calendário</option>}
-                                {Array.from(new Set([dataAlvo, ...pendentes, ...executados, ...semPlanejamento].filter(Boolean))).map((d) => (
-                                    <option key={d} value={d}>
-                                        {d} {pendentes.includes(d) ? "(Pendente)" : executados.includes(d) ? "(Validado)" : semPlanejamento.includes(d) ? "(Sem planejamento)" : ""}
-                                    </option>
-                                ))}
-                            </select>
-                        </FieldGroup>
-
-                        {telaPronta && diaAtualSemPlanejamento && (
-                            <WarnBox>
-                                <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-                                <div>
-                                    <strong>Dia sem planejamento ({dataAlvo || "atual"}):</strong> Não há conteúdo planejado para validar neste dia. A extensão bloqueia o salvamento automático de dias não planejados.
-                                </div>
-                            </WarnBox>
-                        )}
-                    </>
-                ) : (
-                    <>
-                        {progresso ? (
-                            <InfoBox $variant={progresso.concluido ? "done" : "running"}>
-                                <ProgressMeta>
-                                    <span>
-                                        {progresso.concluido ? (
-                                            <>
-                                                <CheckCircle2 size={12} style={{ verticalAlign: "middle", marginRight: 3 }} />
-                                                Validação concluída!
-                                            </>
-                                        ) : (
-                                            `⏳ Validando ${progresso.diaAtual}...`
-                                        )}
-                                    </span>
-                                    <span>
-                                        {progresso.atual}/{progresso.total} ({percentual}%)
-                                    </span>
-                                </ProgressMeta>
-                                <ProgressWrap>
-                                    <ProgressFill $done={progresso.concluido} $percent={percentual} />
-                                </ProgressWrap>
-                                <span>
-                                    Validados: <strong>{progresso.validados}</strong> • Pulados (sem plano): <strong>{progresso.pulados}</strong>
-                                </span>
-                            </InfoBox>
-                        ) : (
-                            <InfoBox $variant="default">
-                                <span>
-                                    <strong>Lote sequencial:</strong> Percorre <strong>{pendentes.length} dia(s)</strong> com planejamento pendente no mês visível, aplica <strong>{materialApoio}</strong> e salva cada aula.
-                                </span>
-                            </InfoBox>
-                        )}
-
-                        <Row>
-                            <span style={{ fontSize: 11.5 }}>Espera entre dias (seg):</span>
-                            <input type="number" min={1} max={15} value={delaySegundos} onChange={(e) => setDelaySegundos(Number(e.target.value))} disabled={executando} style={{ width: 60 }} />
-                        </Row>
-                    </>
+                {telaPronta && diaAtualSemPlanejamento && (
+                    <WarnBox>
+                        <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                        <div>
+                            <strong>Dia sem planejamento ({dataAlvo || "atual"}):</strong> Não há conteúdo planejado para validar neste dia. A extensão bloqueia o salvamento automático de dias não planejados.
+                        </div>
+                    </WarnBox>
                 )}
 
                 <ActionsRow>
                     <ButtonPrimary type="button" disabled={bloquearExecucao} onClick={onExecutar}>
                         <Play size={14} />
-                        {executando ? (progresso ? `Validando (${progresso.atual}/${progresso.total})...` : "Validando no SIAP...") : !telaPronta ? "Abra Conteúdo no SIAP" : modoLote ? (pendentes.length === 0 ? "Nenhum dia pendente!" : `Validar Pendentes (${pendentes.length})`) : diaAtualSemPlanejamento ? "Dia sem planejamento" : `Validar Dia (${dataAlvo || "Atual"})`}
+                        {rotuloBotaoExecutar()}
                     </ButtonPrimary>
 
                     {executando && (
